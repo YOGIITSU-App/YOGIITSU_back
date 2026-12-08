@@ -65,6 +65,21 @@ server:
   compression:
     enabled: true   # JSON 등 텍스트 응답 gzip 압축 (2KB 이상)
 
+management:
+  server:
+    port: 8081
+    address: 127.0.0.1          # 외부 바인딩 차단 (로컬호스트만 접근 가능)
+  endpoints:
+    web:
+      exposure:
+        include: "health,metrics" # health, metrics만 HTTP 노출
+  endpoint:
+    health:
+      show-details: never         # 외부에 세부 정보(DB, Mail 등) 비노출
+  health:
+    mail:
+      enabled: false              # MailHealthIndicator 비활성화 (SMTP DOWN 방지)
+
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
