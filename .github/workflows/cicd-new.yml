@@ -90,3 +90,26 @@ jobs:
             cd /home/ubuntu/YOGIITSU
             ./deploy.sh
           "
+
+      - name: Health check on EC2
+        run: |
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            EC2_IP="${{ secrets.NEW_EC2_IP }}"
+            SERVICE_NAME="yogiitsu-prod"
+          else
+            EC2_IP="${{ secrets.NEW_DEV_EC2_IP }}"
+            SERVICE_NAME="yogiitsu-dev"
+          fi
+          ssh ubuntu@$EC2_IP "
+            for i in \$(seq 1 18); do
+              if docker exec $SERVICE_NAME wget -T 5 -q -O /dev/null http://127.0.0.1:8081/actuator/health 2>/dev/null; then
+                echo \"Health check passed (attempt \$i)\"
+                exit 0
+              fi
+              echo \"Attempt \$i/18 failed, waiting 10s...\"
+              sleep 10
+            done
+            echo 'Health check failed after 180s'
+            docker ps -a
+            exit 1
+          "
