@@ -104,6 +104,18 @@ apple:
   
 firebase:
   service-account-path: ${FIREBASE_SERVICE_ACCOUNT_PATH:}
+
+tmap:
+  app-key: ${TMAP_APP_KEY}
+  base-url: https://apis.openapi.sk.com
+  daily-limit: 900
+  uncached-limit: 200
+  snap-threshold-meters: 50
+  campus:
+    lat-min: 0.0
+    lat-max: 0.0
+    lon-min: 0.0
+    lon-max: 0.0
 ---
 # 운영 환경: API 명세 외부 노출 방지를 위해 Swagger UI 및 OpenAPI 문서 비활성화
 spring:
