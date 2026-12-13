@@ -21,8 +21,11 @@ public class CacheConfig {
 	public static final String SHORTCUTS = "shortcuts";
 	public static final String SHORTCUT_DETAIL = "shortcutDetail";
 
+	public static final String ROUTE_CACHE = "routeCache";
+
 	private static final Duration TTL = Duration.ofHours(1);
 	private static final long MAX_ENTRIES_PER_CACHE = 200;
+	private static final long ROUTE_MAX_ENTRIES = 600;
 
 	@Bean
 	public CacheManager cacheManager() {
@@ -32,6 +35,13 @@ public class CacheConfig {
 			.expireAfterWrite(TTL)
 			.maximumSize(MAX_ENTRIES_PER_CACHE));
 		cacheManager.setAllowNullValues(false);
+
+		cacheManager.registerCustomCache(ROUTE_CACHE,
+			Caffeine.newBuilder()
+				.expireAfterWrite(TTL)
+				.maximumSize(ROUTE_MAX_ENTRIES)
+				.build());
+
 		return cacheManager;
 	}
 }
