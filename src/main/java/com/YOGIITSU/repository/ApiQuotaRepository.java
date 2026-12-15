@@ -28,8 +28,8 @@ public interface ApiQuotaRepository extends JpaRepository<ApiQuota, LocalDate> {
 	);
 
 	/**
-	 * 건물 쌍 요청 한도 차감.
-	 * @return 1=차감 성공, 0=한도 초과
+	 * 건물 쌍 요청 한도 소비.
+	 * @return 1=소비 성공, 0=한도 초과
 	 */
 	@Modifying
 	@Transactional
@@ -38,11 +38,11 @@ public interface ApiQuotaRepository extends JpaRepository<ApiQuota, LocalDate> {
 		SET used = used + 1
 		WHERE quota_date = :today AND used < limit_count
 		""", nativeQuery = true)
-	int decrementForCached(@Param("today") LocalDate today);
+	int tryConsumeCached(@Param("today") LocalDate today);
 
 	/**
-	 * 비캐시 요청 한도 차감 (used, uncached_used 단일 UPDATE).
-	 * @return 1=차감 성공, 0=한도 초과
+	 * 비캐시 요청 한도 소비 (used, uncached_used 단일 UPDATE).
+	 * @return 1=소비 성공, 0=한도 초과
 	 */
 	@Modifying
 	@Transactional
@@ -53,5 +53,5 @@ public interface ApiQuotaRepository extends JpaRepository<ApiQuota, LocalDate> {
 		  AND used < limit_count
 		  AND uncached_used < uncached_limit
 		""", nativeQuery = true)
-	int decrementForUncached(@Param("today") LocalDate today);
+	int tryConsumeUncached(@Param("today") LocalDate today);
 }
