@@ -41,7 +41,7 @@ public interface RouteCacheRepository extends JpaRepository<RouteCache, Long> {
 	@Transactional
 	@Query(value = """
 		INSERT INTO route_cache (start_building_id, end_building_id, response_json, created_at, expires_at)
-		VALUES (:startId, :endId, :responseJson, NOW(), :expiresAt)
+		VALUES (:startId, :endId, :responseJson, :now, :expiresAt)
 		ON DUPLICATE KEY UPDATE
 		  response_json = VALUES(response_json),
 		  expires_at    = VALUES(expires_at)
@@ -50,6 +50,7 @@ public interface RouteCacheRepository extends JpaRepository<RouteCache, Long> {
 		@Param("startId") Long startId,
 		@Param("endId") Long endId,
 		@Param("responseJson") String responseJson,
+		@Param("now") LocalDateTime now,
 		@Param("expiresAt") LocalDateTime expiresAt
 	);
 }
