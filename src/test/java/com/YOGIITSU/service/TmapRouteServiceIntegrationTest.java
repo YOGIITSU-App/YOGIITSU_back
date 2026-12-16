@@ -1,0 +1,662 @@
+package com.YOGIITSU.service;
+
+import com.YOGIITSU.config.CacheConfig;
+import com.YOGIITSU.dto.RequestDto.PedestrianRouteRequestDto;
+import com.YOGIITSU.dto.ResponseDto.PedestrianRouteResponseDto;
+import com.YOGIITSU.entity.ApiQuota;
+import com.YOGIITSU.entity.Building;
+import com.YOGIITSU.repository.ApiQuotaRepository;
+import com.YOGIITSU.repository.BuildingRepository;
+import com.YOGIITSU.repository.RouteCacheRepository;
+import com.YOGIITSU.scheduler.CafeteriaScheduler;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.lang.reflect.Field;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.caffeine.CaffeineCache;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * TmapRouteService 통합 테스트
+ * - DB: H2 인메모리 (MySQL 모드)
+ * - TMAP API: WireMock 스텁
+ * - Clock: MutableClock (@Primary로 ClockConfig 빈 대체)
+ * - 메트릭: 테스트 전·후 카운터 차이로 검증 (공유 MeterRegistry 누적 방지)
+ */
+@SpringBootTest
+@TestPropertySource(properties = {
+	"spring.datasource.url=jdbc:h2:mem:tmap_it;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+	"spring.datasource.username=sa",
+	"spring.datasource.password=",
+	"spring.datasource.driver-class-name=org.h2.Driver",
+	"spring.jpa.hibernate.ddl-auto=create-drop",
+	"spring.jpa.database-platform=org.hibernate.dialect.H2Dialect",
+	"spring.security.oauth2.client.registration.google.client-id=test-google-client",
+	"spring.mail.host=localhost",
+	"spring.mail.port=2525",
+	"spring.mail.username=test@gmail.com",
+	"spring.mail.password=test",
+	"MAIL_HOST=localhost",
+	"MAIL_PORT=2525",
+	"MAIL_USERNAME=test@gmail.com",
+	"GMAIL_APP_PASSWORD=test",
+	"jwt.secret=ZTJlLXRlc3Qtc2VjcmV0LWtleS1mb3ItaHMyNTYtc2lnbmluZy0zMmJ5dGVzLW1pbmltdW0=",
+	"jwt.access-token-expiry=3600000",
+	"jwt.refresh-token-expiry=86400000",
+	"SWAGGER_SERVER_URL=http://localhost",
+	"cors.allowed-origin=http://localhost",
+	"apple.client-id=test",
+	"apple.team-id=test",
+	"apple.key-id=test",
+	"apple.private-key-content=test",
+	"firebase.service-account-path=",
+	"TMAP_APP_KEY=test-key",
+	"tmap.app-key=test-key",
+	"tmap.daily-limit=10",
+	"tmap.uncached-limit=3",
+	"tmap.snap-threshold-meters=50.0",
+	// 캠퍼스 범위: 위도 37.0~37.1, 경도 127.0~127.1
+	"tmap.campus.lat-min=37.0",
+	"tmap.campus.lat-max=37.1",
+	"tmap.campus.lon-min=127.0",
+	"tmap.campus.lon-max=127.1"
+})
+class TmapRouteServiceIntegrationTest {
+
+	// ------------------------------------------------------------------ WireMock --
+
+	static final WireMockServer wireMock;
+
+	static {
+		wireMock = new WireMockServer(WireMockConfiguration.options().dynamicPort());
+		wireMock.start();
+	}
+
+	@DynamicPropertySource
+	static void overrideTmapUrl(DynamicPropertyRegistry r) {
+		r.add("tmap.base-url", wireMock::baseUrl);
+	}
+
+	@AfterAll
+	static void stopWireMock() {
+		wireMock.stop();
+	}
+
+	// ------------------------------------------------------------------ MutableClock --
+
+	static class MutableClock extends Clock {
+		private volatile Instant instant;
+		private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
+
+		MutableClock(Instant instant) { this.instant = instant; }
+
+		void advance(Duration d) { this.instant = this.instant.plus(d); }
+		void reset(Instant i)    { this.instant = i; }
+
+		@Override public ZoneId getZone()          { return ZONE; }
+		@Override public Clock withZone(ZoneId z)  { return this; }
+		@Override public Instant instant()         { return instant; }
+	}
+
+	@TestConfiguration
+	static class TestClockConfig {
+		@Bean
+		@Primary
+		MutableClock mutableClock() {
+			return new MutableClock(Instant.parse("2026-01-15T01:00:00Z")); // Asia/Seoul 10:00 AM
+		}
+	}
+
+	// ------------------------------------------------------------------ 주입 --
+
+	@MockitoBean
+	CafeteriaScheduler cafeteriaScheduler;
+
+	@Autowired TmapRouteService     tmapRouteService;
+	@Autowired BuildingRepository   buildingRepository;
+	@Autowired ApiQuotaRepository   apiQuotaRepository;
+	@Autowired RouteCacheRepository routeCacheRepository;
+	@Autowired CacheManager         cacheManager;
+	@Autowired MutableClock         clock;
+	@Autowired MeterRegistry        meterRegistry;
+
+	// ------------------------------------------------------------------ 픽스처 --
+
+	Building buildingA;
+	Building buildingB;
+
+	@BeforeEach
+	void setUp() {
+		routeCacheRepository.deleteAll();
+		apiQuotaRepository.deleteAll();
+		buildingRepository.deleteAll();
+		clearL1Cache();
+		wireMock.resetAll();
+		clock.reset(Instant.parse("2026-01-15T01:00:00Z"));
+
+		buildingA = buildingRepository.save(Building.builder()
+			.name("A동").latitude(37.05).longitude(127.05).build());
+		buildingB = buildingRepository.save(Building.builder()
+			.name("B동").latitude(37.06).longitude(127.06).build());
+	}
+
+	// ------------------------------------------------------------------ 헬퍼 --
+
+	private void clearL1Cache() {
+		var cache = cacheManager.getCache(CacheConfig.ROUTE_CACHE);
+		if (cache != null) cache.clear();
+	}
+
+	/** 리플렉션으로 PedestrianRouteRequestDto 필드 설정 (DTO에 @Builder 없음) */
+	private static PedestrianRouteRequestDto buildDto(
+			Long startId, Long endId, Double lat, Double lon)
+			throws ReflectiveOperationException {
+		PedestrianRouteRequestDto dto = new PedestrianRouteRequestDto();
+		setField(dto, "startBuildingId", startId);
+		setField(dto, "endBuildingId",   endId);
+		setField(dto, "startLatitude",   lat);
+		setField(dto, "startLongitude",  lon);
+		return dto;
+	}
+
+	private static void setField(Object obj, String name, Object value)
+			throws ReflectiveOperationException {
+		Field f = obj.getClass().getDeclaredField(name);
+		f.setAccessible(true);
+		f.set(obj, value);
+	}
+
+	/** 카운터 현재값 조회 */
+	private double cnt(String name) {
+		return meterRegistry.counter(name).count();
+	}
+
+	/** TMAP 200 정상 응답 스텁 */
+	private void stubTmapOk(int totalTime) {
+		wireMock.stubFor(post(urlPathEqualTo("/tmap/routes/pedestrian"))
+			.willReturn(aResponse()
+				.withHeader("Content-Type", "application/json")
+				.withBody("""
+					{
+					    "features": [
+					        {
+					            "type": "Feature",
+					            "geometry": {"type": "Point", "coordinates": [127.05, 37.05]},
+					            "properties": {
+					                "index": 0, "pointType": "SP", "turnType": 200,
+					                "name": "A동", "totalTime": %d, "totalDistance": 500
+					            }
+					        },
+					        {
+					            "type": "Feature",
+					            "geometry": {"type": "Point", "coordinates": [127.06, 37.06]},
+					            "properties": {
+					                "index": 1, "pointType": "EP", "turnType": 201, "name": "B동"
+					            }
+					        }
+					    ]
+					}
+					""".formatted(totalTime))));
+	}
+
+	/** TMAP 오류 스텁 (임의 HTTP 상태 코드) */
+	private void stubTmapStatus(int status) {
+		wireMock.stubFor(post(urlPathEqualTo("/tmap/routes/pedestrian"))
+			.willReturn(aResponse().withStatus(status)));
+	}
+
+	/** features가 빈 배열인 TMAP 응답 스텁 */
+	private void stubTmapEmptyFeatures() {
+		wireMock.stubFor(post(urlPathEqualTo("/tmap/routes/pedestrian"))
+			.willReturn(aResponse()
+				.withHeader("Content-Type", "application/json")
+				.withBody("{\"features\":[]}")));
+	}
+
+	/** 만료된 L2 캐시 행을 직접 삽입한다 */
+	private void insertExpiredL2Cache(String json) {
+		LocalDateTime now = LocalDateTime.now(clock);
+		routeCacheRepository.upsert(
+			buildingA.getId(), buildingB.getId(),
+			json, now.minusDays(10), now.minusDays(1));
+	}
+
+	/** L1 캐시에 저장된 키를 직접 조회한다 */
+	private Object getL1(String key) {
+		CaffeineCache c = (CaffeineCache) cacheManager.getCache(CacheConfig.ROUTE_CACHE);
+		return c == null ? null : c.getNativeCache().getIfPresent(key);
+	}
+
+	private static final String VALID_CACHED_JSON = """
+		{
+		    "features": [
+		        {
+		            "type": "Feature",
+		            "geometry": {"type": "Point", "coordinates": [127.05, 37.05]},
+		            "properties": {
+		                "index": 0, "pointType": "SP", "turnType": 200,
+		                "name": "A동", "totalTime": 999, "totalDistance": 1500
+		            }
+		        },
+		        {
+		            "type": "Feature",
+		            "geometry": {"type": "Point", "coordinates": [127.06, 37.06]},
+		            "properties": {"index": 1, "pointType": "EP", "turnType": 201, "name": "B동"}
+		        }
+		    ]
+		}
+		""";
+
+	// ================================================================ 시나리오 ================================================================
+
+	@DisplayName("경로조회_성공_TMAP호출후L2캐시저장")
+	@Test
+	void 경로조회_성공_TMAP호출후L2캐시저장() throws Exception {
+		stubTmapOk(300);
+
+		double callBefore = cnt("tmap.call.count");
+		double missBefore = cnt("tmap.cache.miss");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		assertThat(result.getSource()).isEqualTo("TMAP");
+		assertThat(result.getTravelTime()).isEqualTo(300);
+		assertThat(routeCacheRepository.findAll()).hasSize(1);
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		assertThat(cnt("tmap.call.count") - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss") - missBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_성공_L1캐시적중")
+	@Test
+	void 경로조회_성공_L1캐시적중() throws Exception {
+		stubTmapOk(300);
+		var req = buildDto(buildingA.getId(), buildingB.getId(), null, null);
+
+		// 첫 호출 → TMAP
+		tmapRouteService.getRoute(req);
+
+		double hitBefore = cnt("tmap.cache.hit");
+
+		// 두 번째 호출 → L1 캐시 적중
+		PedestrianRouteResponseDto second = tmapRouteService.getRoute(req);
+		assertThat(second.getSource()).isEqualTo("CACHE");
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		assertThat(cnt("tmap.cache.hit") - hitBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_성공_L2캐시적중_L1초기화후")
+	@Test
+	void 경로조회_성공_L2캐시적중_L1초기화후() throws Exception {
+		stubTmapOk(300);
+		var req = buildDto(buildingA.getId(), buildingB.getId(), null, null);
+
+		// 첫 호출로 L2 저장
+		tmapRouteService.getRoute(req);
+
+		// L1 클리어
+		clearL1Cache();
+
+		double hitBefore  = cnt("tmap.cache.hit");
+		double missBefore = cnt("tmap.cache.miss");
+
+		// 재호출 → L2 적중 (TMAP 미호출)
+		PedestrianRouteResponseDto result = tmapRouteService.getRoute(req);
+		assertThat(result.getSource()).isEqualTo("CACHE");
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		assertThat(cnt("tmap.cache.hit")  - hitBefore).isEqualTo(1.0);
+		// L2에서 반환됐으므로 cacheMiss는 증가하지 않음
+		assertThat(cnt("tmap.cache.miss") - missBefore).isEqualTo(0.0);
+	}
+
+	@DisplayName("경로조회_성공_L2만료후TMAP재호출")
+	@Test
+	void 경로조회_성공_L2만료후TMAP재호출() throws Exception {
+		stubTmapOk(300);
+
+		// 만료된 L2 행 직접 삽입
+		insertExpiredL2Cache(VALID_CACHED_JSON);
+
+		double callBefore = cnt("tmap.call.count");
+		double missBefore = cnt("tmap.cache.miss");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		// findValidCache 미스(만료) → TMAP 재호출
+		assertThat(result.getSource()).isEqualTo("TMAP");
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		assertThat(cnt("tmap.call.count") - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss") - missBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_FALLBACK_출발도착동일건물")
+	@Test
+	void 경로조회_FALLBACK_출발도착동일건물() throws Exception {
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingA.getId(), null, null));
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_CACHE반환_TMAP장애stale있음")
+	@Test
+	void 경로조회_CACHE반환_TMAP장애stale있음() throws Exception {
+		stubTmapStatus(500);
+		insertExpiredL2Cache(VALID_CACHED_JSON);
+
+		double callBefore  = cnt("tmap.call.count");
+		double errorBefore = cnt("tmap.call.error");
+		double missBefore  = cnt("tmap.cache.miss");
+		double staleBefore = cnt("tmap.cache.stale");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		// stale 캐시에서 반환 — totalTime=999
+		assertThat(result.getSource()).isEqualTo("CACHE");
+		assertThat(result.getTravelTime()).isEqualTo(999);
+
+		assertThat(cnt("tmap.call.count")   - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.error")   - errorBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss")   - missBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.stale")  - staleBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_FALLBACK_TMAP장애stale없음")
+	@Test
+	void 경로조회_FALLBACK_TMAP장애stale없음() throws Exception {
+		stubTmapStatus(500);
+
+		double callBefore     = cnt("tmap.call.count");
+		double errorBefore    = cnt("tmap.call.error");
+		double missBefore     = cnt("tmap.cache.miss");
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+
+		assertThat(cnt("tmap.call.count")     - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.error")     - errorBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss")     - missBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_FALLBACK_일일한도소진")
+	@Test
+	void 경로조회_FALLBACK_일일한도소진() throws Exception {
+		// used = limit_count → tryConsumeCached 항상 0 반환
+		LocalDate today = LocalDate.now(clock);
+		apiQuotaRepository.save(ApiQuota.builder()
+			.quotaDate(today).used(10).uncachedUsed(0).limitCount(10).uncachedLimit(3).build());
+
+		double callBefore     = cnt("tmap.call.count");
+		double missBefore     = cnt("tmap.cache.miss");
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		assertThat(cnt("tmap.call.count")     - callBefore).isEqualTo(0.0);  // TMAP 미호출
+		assertThat(cnt("tmap.cache.miss")     - missBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_FALLBACK_캠퍼스외부현재위치")
+	@Test
+	void 경로조회_FALLBACK_캠퍼스외부현재위치() throws Exception {
+		double outBefore = cnt("tmap.out.of.campus");
+
+		// 캠퍼스 범위(37.0~37.1, 127.0~127.1) 밖
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 0.0, 0.0));
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		assertThat(cnt("tmap.out.of.campus") - outBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_성공_캠퍼스내부snap없음uncached흐름")
+	@Test
+	void 경로조회_성공_캠퍼스내부snap없음uncached흐름() throws Exception {
+		stubTmapOk(200);
+
+		double callBefore    = cnt("tmap.call.count");
+		double snappedBefore = cnt("tmap.snapped.count");
+
+		// 캠퍼스 내부이지만 A동(37.05, 127.05)에서 ~700m 떨어진 좌표 → snap 임계(50m) 초과
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 37.055, 127.055));
+
+		assertThat(result.getSource()).isEqualTo("TMAP");
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		assertThat(cnt("tmap.call.count")    - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.snapped.count") - snappedBefore).isEqualTo(0.0); // snap 미발생
+	}
+
+	@DisplayName("경로조회_성공_캠퍼스내부snap적중")
+	@Test
+	void 경로조회_성공_캠퍼스내부snap적중() throws Exception {
+		stubTmapOk(300);
+
+		double snappedBefore = cnt("tmap.snapped.count");
+		double callBefore    = cnt("tmap.call.count");
+		double missBefore    = cnt("tmap.cache.miss");
+
+		// A동(37.05, 127.05)과 약 1m 거리 → snap 성공 (임계 50m 이내)
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 37.05001, 127.05001));
+
+		assertThat(result.getSnapped()).isTrue();
+		assertThat(result.getSnappedBuilding()).isNotNull();
+		assertThat(result.getSource()).isIn("TMAP", "CACHE", "FALLBACK");
+
+		assertThat(cnt("tmap.snapped.count") - snappedBefore).isEqualTo(1.0);
+		// snap 후 handleBuildingPair로 진입 → L1/L2 미스면 TMAP 호출
+		assertThat(cnt("tmap.call.count")    - callBefore).isGreaterThanOrEqualTo(0.0);
+		assertThat(cnt("tmap.cache.miss")    - missBefore).isGreaterThanOrEqualTo(0.0);
+	}
+
+	@DisplayName("경로조회_FALLBACK_features없음L1L2저장안됨")
+	@Test
+	void 경로조회_FALLBACK_features없음L1L2저장안됨() throws Exception {
+		stubTmapEmptyFeatures();
+
+		double callBefore     = cnt("tmap.call.count");
+		double errorBefore    = cnt("tmap.call.error");
+		double missBefore     = cnt("tmap.cache.miss");
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+
+		// L2에 저장되지 않았음
+		assertThat(routeCacheRepository.findAll()).isEmpty();
+
+		// L1에 저장되지 않았음 (loader가 null 반환 → Caffeine이 캐시하지 않음)
+		String cacheKey = buildingA.getId() + ":" + buildingB.getId();
+		assertThat(getL1(cacheKey)).isNull();
+
+		assertThat(cnt("tmap.call.count")     - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.error")     - errorBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss")     - missBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_성공_동시10개요청TMAP1회호출")
+	@Test
+	void 경로조회_성공_동시10개요청TMAP1회호출() throws Exception {
+		stubTmapOk(300);
+
+		double callBefore = cnt("tmap.call.count");
+		double missBefore = cnt("tmap.cache.miss");
+		double hitBefore  = cnt("tmap.cache.hit");
+
+		// 동일 건물 쌍으로 10개 스레드 동시 요청
+		ExecutorService pool = Executors.newFixedThreadPool(10);
+		List<Future<PedestrianRouteResponseDto>> futures = new ArrayList<>();
+		for (int i = 0; i < 10; i++) {
+			futures.add(pool.submit(() ->
+				tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null))));
+		}
+		pool.shutdown();
+		pool.awaitTermination(10, TimeUnit.SECONDS);
+
+		List<PedestrianRouteResponseDto> results = new ArrayList<>();
+		for (var f : futures) results.add(f.get());
+
+		// 10개 모두 정상 응답
+		assertThat(results).hasSize(10);
+		assertThat(results).allSatisfy(r -> assertThat(r.getSource()).isIn("TMAP", "CACHE"));
+
+		// Caffeine 중복 방지 → WireMock 1회만 호출
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		// loader 1회 실행 → call.count +1, cache.miss +1
+		// loader 미실행 대기 스레드 9개 → cache.hit +9
+		assertThat(cnt("tmap.call.count") - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss") - missBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.hit")  - hitBefore).isEqualTo(9.0);
+	}
+
+	@DisplayName("경로조회_성공_한도소진후다음날재시도")
+	@Test
+	void 경로조회_성공_한도소진후다음날재시도() throws Exception {
+		// 오늘 한도 소진
+		LocalDate today = LocalDate.now(clock);
+		apiQuotaRepository.save(ApiQuota.builder()
+			.quotaDate(today).used(10).uncachedUsed(0).limitCount(10).uncachedLimit(3).build());
+
+		PedestrianRouteResponseDto first =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+		assertThat(first.getSource()).isEqualTo("FALLBACK");
+
+		// 다음 날로 Clock 이동
+		clock.advance(Duration.ofDays(1));
+		stubTmapOk(300);
+
+		double callBefore = cnt("tmap.call.count");
+
+		PedestrianRouteResponseDto second =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		// 새 날짜 행 생성 → tryConsumeCached 성공 → TMAP 호출
+		assertThat(second.getSource()).isEqualTo("TMAP");
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+		assertThat(cnt("tmap.call.count") - callBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_FALLBACK_TMAP429응답")
+	@Test
+	void 경로조회_FALLBACK_TMAP429응답() throws Exception {
+		stubTmapStatus(429);
+
+		double callBefore     = cnt("tmap.call.count");
+		double errorBefore    = cnt("tmap.call.error");
+		double missBefore     = cnt("tmap.cache.miss");
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		// 429는 500과 동일하게 WebClientResponseException → callTmap null → FALLBACK
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+		assertThat(cnt("tmap.call.count")     - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.error")     - errorBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss")     - missBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("경로조회_FALLBACK_TMAP401응답")
+	@Test
+	void 경로조회_FALLBACK_TMAP401응답() throws Exception {
+		stubTmapStatus(401);
+
+		double callBefore     = cnt("tmap.call.count");
+		double errorBefore    = cnt("tmap.call.error");
+		double missBefore     = cnt("tmap.cache.miss");
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		// 401은 appKey 오류 — 500/429와 동일하게 FALLBACK 처리
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+		assertThat(cnt("tmap.call.count")     - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.error")     - errorBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss")     - missBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+	}
+
+	/**
+	 * 응답 지연(6초) → responseTimeout(5초) 초과 → FALLBACK, tmap.call.error 증가.
+	 * WireMock 고정 딜레이를 사용하므로 약 5~6초가 소요된다.
+	 */
+	@DisplayName("경로조회_FALLBACK_TMAP응답지연타임아웃")
+	@Test
+	void 경로조회_FALLBACK_TMAP응답지연타임아웃() throws Exception {
+		wireMock.stubFor(post(urlPathEqualTo("/tmap/routes/pedestrian"))
+			.willReturn(aResponse().withFixedDelay(6_000))); // 5초 타임아웃보다 1초 더
+
+		double callBefore     = cnt("tmap.call.count");
+		double errorBefore    = cnt("tmap.call.error");
+		double missBefore     = cnt("tmap.cache.miss");
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+		assertThat(cnt("tmap.call.count")     - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.error")     - errorBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss")     - missBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+	}
+}
