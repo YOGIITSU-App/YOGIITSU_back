@@ -448,7 +448,8 @@ class TmapRouteServiceIntegrationTest {
 	@DisplayName("경로조회_FALLBACK_캠퍼스외부현재위치")
 	@Test
 	void 경로조회_FALLBACK_캠퍼스외부현재위치() throws Exception {
-		double outBefore = cnt("tmap.out.of.campus");
+		double outBefore      = cnt("tmap.out.of.campus");
+		double fallbackBefore = cnt("tmap.fallback.count");
 
 		// 캠퍼스 범위(37.0~37.1, 127.0~127.1) 밖
 		PedestrianRouteResponseDto result =
@@ -457,7 +458,8 @@ class TmapRouteServiceIntegrationTest {
 		assertThat(result.getSource()).isEqualTo("FALLBACK");
 		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
 
-		assertThat(cnt("tmap.out.of.campus") - outBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.out.of.campus")  - outBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
 	}
 
 	@DisplayName("경로조회_성공_캠퍼스내부snap없음uncached흐름")
