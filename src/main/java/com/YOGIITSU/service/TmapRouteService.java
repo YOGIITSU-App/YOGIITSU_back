@@ -88,6 +88,7 @@ public class TmapRouteService {
 	private PedestrianRouteResponseDto handleCurrentLocation(double lat, double lon, Building endBuilding) {
 		if (!isInsideCampus(lat, lon)) {
 			outOfCampus.increment();
+			fallbackCount.increment();
 			return buildFallback(lon, lat, "현재위치",
 				endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName(),
 				false, null);
