@@ -86,6 +86,7 @@ jobs:
             export APPLE_KEY_ID='${{ secrets.APPLE_KEY_ID }}'
             export APPLE_PRIVATE_KEY_CONTENT='$APPLE_KEY_CONTENT_ONELINE'
             export FIREBASE_SERVICE_ACCOUNT_JSON='${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}'
+            export TMAP_APP_KEY='${{ secrets.TMAP_APP_KEY }}'
           
             cd /home/ubuntu/YOGIITSU
             ./deploy.sh
