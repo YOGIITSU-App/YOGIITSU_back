@@ -59,6 +59,11 @@ public class EmailService {
 	// 인증 코드 발송 제한: 같은 이메일로 1분에 1회, 1시간에 10회
 	private static final Duration SEND_COOLDOWN = Duration.ofMinutes(1);
 	private static final int SEND_MAX_PER_HOUR = 10;
+	// 인증 코드 발송 전체 한도 (수신 주소와 무관): 주소를 바꿔가며 대량 발송하는 것과 메일 발송 한도 소진을 방지
+	public static final String SEND_GLOBAL_KEY = "send-global";
+	private static final int SEND_GLOBAL_MAX_PER_MINUTE = 10;
+	private static final int SEND_GLOBAL_MAX_PER_HOUR = 100;
+	private static final int SEND_GLOBAL_MAX_PER_DAY = 400;
 	// 인증 코드 검증 실패 제한: 인증 요청 1건당 5회 (초과 시 코드 무효화)
 	private static final int VERIFY_MAX_FAILURES = 5;
 	private static final Duration VERIFY_FAILURE_WINDOW = Duration.ofMinutes(10);
@@ -231,7 +236,14 @@ public class EmailService {
 			|| attemptLimiter.isLimited(key, SEND_MAX_PER_HOUR, Duration.ofHours(1))) {
 			throw new TooManyRequestsException("인증 코드 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.");
 		}
+		if (attemptLimiter.isLimited(SEND_GLOBAL_KEY, SEND_GLOBAL_MAX_PER_MINUTE, Duration.ofMinutes(1))
+			|| attemptLimiter.isLimited(SEND_GLOBAL_KEY, SEND_GLOBAL_MAX_PER_HOUR, Duration.ofHours(1))
+			|| attemptLimiter.isLimited(SEND_GLOBAL_KEY, SEND_GLOBAL_MAX_PER_DAY, Duration.ofDays(1))) {
+			log.error("인증 메일 전체 발송 한도 초과 - 비정상적인 발송 요청 여부 확인 필요");
+			throw new TooManyRequestsException("현재 인증 메일 요청이 많습니다. 잠시 후 다시 시도해 주세요.");
+		}
 		attemptLimiter.record(key);
+		attemptLimiter.record(SEND_GLOBAL_KEY);
 	}
 
 	/**

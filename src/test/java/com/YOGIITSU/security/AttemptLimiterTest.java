@@ -80,9 +80,14 @@ class AttemptLimiterTest {
 		AttemptLimiter limiter = new AttemptLimiter(clock);
 		limiter.record("k");
 
+		// 보관 기간(1일) 이내에는 유지
 		clock.advance(Duration.ofHours(2));
 		limiter.cleanup();
+		assertTrue(limiter.isLimited("k", 1, Duration.ofDays(1)));
 
-		assertFalse(limiter.isLimited("k", 1, Duration.ofDays(1)));
+		// 보관 기간이 지나면 정리
+		clock.advance(Duration.ofHours(23));
+		limiter.cleanup();
+		assertFalse(limiter.isLimited("k", 1, Duration.ofDays(2)));
 	}
 }
