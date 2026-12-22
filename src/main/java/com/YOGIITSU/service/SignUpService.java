@@ -75,7 +75,7 @@ public class SignUpService {
 		}
 
 		// 5. 이름 중복 체크
-		if (memberRepository.findByUserName(userName).isPresent()) {
+		if (memberRepository.existsByUserName(userName)) {
 			throw new UsernameAlreadyExistsException("이미 사용 중인 이름입니다. 다른 이름을 입력해주세요.");
 		}
 

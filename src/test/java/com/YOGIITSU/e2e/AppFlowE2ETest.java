@@ -260,6 +260,33 @@ class AppFlowE2ETest {
 	// ===== scenarios =====
 
 	@Test
+	@DisplayName("같은_이름의_회원이_여러명이어도_회원가입_이름중복은_409")
+	void signUpDuplicateUserName() throws Exception {
+		// 소셜 가입은 이름 중복을 허용하므로 같은 이름의 회원이 2명 이상 존재할 수 있다
+		String sameName = "dup" + USER_SEQ.incrementAndGet();
+		for (int i = 0; i < 2; i++) {
+			memberRepository.save(Member.builder()
+				.memberId("kakao_" + suffix + i)
+				.password(passwordEncoder.encode(PASSWORD))
+				.email("dn" + suffix + i + "@gmail.com")
+				.userName(sameName)
+				.role("USER")
+				.provider("kakao")
+				.joinAt(LocalDateTime.now())
+				.build());
+		}
+
+		String memberId = "dn" + suffix;
+		String email = memberId + "x@gmail.com";
+		sendAndVerify(email, "SIGNUP", null, null);
+		MvcResult signup = call(post("/members/signup"), null,
+			Map.of("memberId", memberId, "password", PASSWORD, "email", email, "userName", sameName));
+
+		assertThat(signup.getResponse().getStatus()).as("%s", json(signup)).isEqualTo(409);
+		assertThat(json(signup).get("code").asText()).isEqualTo("USER_002");
+	}
+
+	@Test
 	@DisplayName("회원가입_로그인_및_인증토큰에_코드_미포함")
 	void signUpAndLogin() throws Exception {
 		String email = "su" + suffix + "@gmail.com";
