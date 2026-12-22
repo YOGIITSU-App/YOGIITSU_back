@@ -251,12 +251,14 @@ class MemberServiceTest {
 		// given
 		String memberId = "user1";
 		String oldPassword = "oldPassword";
-		String newPassword = "newPassword";
-		String confirmPassword = "newPassword";
+		String newPassword = "newPass12!";
+		String confirmPassword = "newPass12!";
 		Member member = createDummyMember(memberId, "test@email.com");
 		member.changePassword(oldPassword);
 
 		when(memberRepository.findByMemberId(memberId)).thenReturn(Optional.of(member));
+		EmailMessage verified = createPasswordChangeVerification("test@email.com", 5);
+		when(emailMessageRepository.findByEmailAndIsApprovedTrue("test@email.com")).thenReturn(Optional.of(verified));
 		when(passwordEncoder.matches(newPassword, oldPassword)).thenReturn(false);
 		when(passwordEncoder.encode(newPassword)).thenReturn("encodedNewPassword");
 		when(memberRepository.save(member)).thenReturn(member);
@@ -276,7 +278,7 @@ class MemberServiceTest {
 	void changePassword_fail_passwordNotEquals() {
 		// given
 		String memberId = "user1";
-		String newPassword = "newPassword";
+		String newPassword = "newPass12!";
 		String confirmPassword = "differentPassword";
 
 		// when, then
@@ -291,8 +293,8 @@ class MemberServiceTest {
 	void changePassword_fail_memberNotFound() {
 		// given
 		String memberId = "notfound";
-		String newPassword = "newPassword";
-		String confirmPassword = "newPassword";
+		String newPassword = "newPass12!";
+		String confirmPassword = "newPass12!";
 
 		when(memberRepository.findByMemberId(memberId)).thenReturn(Optional.empty());
 
@@ -316,6 +318,8 @@ class MemberServiceTest {
 		member.changePassword(oldPassword);
 
 		when(memberRepository.findByMemberId(memberId)).thenReturn(Optional.of(member));
+		when(emailMessageRepository.findByEmailAndIsApprovedTrue("test@email.com"))
+			.thenReturn(Optional.of(createPasswordChangeVerification("test@email.com", 5)));
 		when(passwordEncoder.matches(newPassword, oldPassword)).thenReturn(true);
 
 		// when, then
@@ -327,14 +331,85 @@ class MemberServiceTest {
 		verify(passwordEncoder, never()).encode(any());
 	}
 
+	private EmailMessage createPasswordChangeVerification(String email, int expiresInMinutes) {
+		return EmailMessage.builder()
+			.id(2L).email(email).code("123456").isApproved(true)
+			.expiresAt(LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).plusMinutes(expiresInMinutes))
+			.purpose(EmailPurpose.EMAIL_CHANGE_OLD)
+			.build();
+	}
+
+	@DisplayName("비밀번호변경_실패_이메일인증없음")
+	@Test
+	void changePassword_fail_notVerified() {
+		Member member = createDummyMember("user1", "test@email.com");
+		when(memberRepository.findByMemberId("user1")).thenReturn(Optional.of(member));
+		when(emailMessageRepository.findByEmailAndIsApprovedTrue("test@email.com")).thenReturn(Optional.empty());
+
+		assertThrows(EmailVerificationNotApprovedException.class,
+			() -> memberService.changePassword("user1", "newPass12!", "newPass12!"));
+		verify(passwordEncoder, never()).encode(any());
+	}
+
+	@DisplayName("비밀번호변경_실패_다른용도_인증")
+	@Test
+	void changePassword_fail_otherPurposeVerification() {
+		Member member = createDummyMember("user1", "test@email.com");
+		when(memberRepository.findByMemberId("user1")).thenReturn(Optional.of(member));
+		when(emailMessageRepository.findByEmailAndIsApprovedTrue("test@email.com"))
+			.thenReturn(Optional.of(createDummyEmailMessage("test@email.com", true))); // FIND_PASSWORD 용도
+
+		assertThrows(EmailVerificationNotApprovedException.class,
+			() -> memberService.changePassword("user1", "newPass12!", "newPass12!"));
+		verify(passwordEncoder, never()).encode(any());
+	}
+
+	@DisplayName("비밀번호변경_실패_만료된_인증")
+	@Test
+	void changePassword_fail_expiredVerification() {
+		Member member = createDummyMember("user1", "test@email.com");
+		when(memberRepository.findByMemberId("user1")).thenReturn(Optional.of(member));
+		when(emailMessageRepository.findByEmailAndIsApprovedTrue("test@email.com"))
+			.thenReturn(Optional.of(createPasswordChangeVerification("test@email.com", -1)));
+
+		assertThrows(com.YOGIITSU.exception.auth.VerificationCodeExpiredException.class,
+			() -> memberService.changePassword("user1", "newPass12!", "newPass12!"));
+		verify(passwordEncoder, never()).encode(any());
+	}
+
+	@DisplayName("비밀번호변경_실패_형식불일치")
+	@Test
+	void changePassword_fail_invalidFormat() {
+		Member member = createDummyMember("user1", "test@email.com");
+		when(memberRepository.findByMemberId("user1")).thenReturn(Optional.of(member));
+		when(emailMessageRepository.findByEmailAndIsApprovedTrue("test@email.com"))
+			.thenReturn(Optional.of(createPasswordChangeVerification("test@email.com", 5)));
+
+		assertThrows(com.YOGIITSU.exception.validation.InvalidPasswordFormatException.class,
+			() -> memberService.changePassword("user1", "1", "1"));
+		verify(passwordEncoder, never()).encode(any());
+	}
+
+	@DisplayName("비밀번호재설정_실패_형식불일치")
+	@Test
+	void resetPasswordAfterEmailVerification_fail_invalidFormat() {
+		String email = "test@email.com";
+		when(emailMessageRepository.findByEmail(email)).thenReturn(Optional.of(createDummyEmailMessage(email, true)));
+		when(memberRepository.findByEmail(email)).thenReturn(Optional.of(createDummyMember("user1", email)));
+
+		assertThrows(com.YOGIITSU.exception.validation.InvalidPasswordFormatException.class,
+			() -> memberService.resetPasswordAfterEmailVerification(new PasswordResetRequestDto(email, "1", "1")));
+		verify(passwordEncoder, never()).encode(any());
+	}
+
 	@DisplayName("비밀번호재설정_성공")
 	@Test
 	void resetPasswordAfterEmailVerification_success() {
 		// given
 		String email = "test@email.com";
 		String oldPassword = "oldPassword";
-		String newPassword = "newPassword";
-		String confirmPassword = "newPassword";
+		String newPassword = "newPass12!";
+		String confirmPassword = "newPass12!";
 		PasswordResetRequestDto requestDto = new PasswordResetRequestDto(email, newPassword, confirmPassword);
 
 		EmailMessage emailMessage = createDummyEmailMessage(email, true);
@@ -365,8 +440,8 @@ class MemberServiceTest {
 	void resetPasswordAfterEmailVerification_fail_emailMessageNotFound() {
 		// given
 		String email = "test@email.com";
-		String newPassword = "newPassword";
-		String confirmPassword = "newPassword";
+		String newPassword = "newPass12!";
+		String confirmPassword = "newPass12!";
 		PasswordResetRequestDto requestDto = new PasswordResetRequestDto(email, newPassword, confirmPassword);
 
 		when(emailMessageRepository.findByEmail(email)).thenReturn(Optional.empty());
@@ -384,8 +459,8 @@ class MemberServiceTest {
 	void resetPasswordAfterEmailVerification_fail_notApproved() {
 		// given
 		String email = "test@email.com";
-		String newPassword = "newPassword";
-		String confirmPassword = "newPassword";
+		String newPassword = "newPass12!";
+		String confirmPassword = "newPass12!";
 		PasswordResetRequestDto requestDto = new PasswordResetRequestDto(email, newPassword, confirmPassword);
 
 		EmailMessage emailMessage = createDummyEmailMessage(email, false);
@@ -405,7 +480,7 @@ class MemberServiceTest {
 	void resetPasswordAfterEmailVerification_fail_passwordMismatch() {
 		// given
 		String email = "test@email.com";
-		String newPassword = "newPassword";
+		String newPassword = "newPass12!";
 		String confirmPassword = "differentPassword";
 		PasswordResetRequestDto requestDto = new PasswordResetRequestDto(email, newPassword, confirmPassword);
 
@@ -426,8 +501,8 @@ class MemberServiceTest {
 	void resetPasswordAfterEmailVerification_fail_memberNotFound() {
 		// given
 		String email = "test@email.com";
-		String newPassword = "newPassword";
-		String confirmPassword = "newPassword";
+		String newPassword = "newPass12!";
+		String confirmPassword = "newPass12!";
 		PasswordResetRequestDto requestDto = new PasswordResetRequestDto(email, newPassword, confirmPassword);
 
 		EmailMessage emailMessage = createDummyEmailMessage(email, true);

@@ -14,6 +14,7 @@ import com.YOGIITSU.dto.RequestDto.PasswordResetRequestDto;
 import com.YOGIITSU.dto.ResponseDto.TokenResponseDto;
 import com.YOGIITSU.entity.EmailMessage;
 import com.YOGIITSU.entity.EmailPurpose;
+import com.YOGIITSU.util.PasswordPolicy;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Optional;
@@ -54,6 +55,9 @@ public class MemberService {
 
 	// 로그인 실패 제한: 같은 아이디로 15분 내 5회 실패 시 잠금
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+	// 비밀번호 변경 전 본인 확인에 사용하는 이메일 인증 용도 (앱은 EMAIL_CHANGE_OLD 사용)
+	private static final java.util.Set<EmailPurpose> PASSWORD_CHANGE_PURPOSES =
+		java.util.Set.of(EmailPurpose.EMAIL_CHANGE_OLD, EmailPurpose.PASSWORD_CHANGE);
 	private static final int LOGIN_MAX_FAILURES = 5;
 	private static final Duration LOGIN_FAILURE_WINDOW = Duration.ofMinutes(15);
 	private final Logger logger = LoggerFactory.getLogger(MemberService.class);
@@ -184,17 +188,29 @@ public class MemberService {
 		Member member = memberRepository.findByMemberId(memberId)
 			.orElseThrow(MemberNotFoundException::new);
 
-		// 3. 기존 비밀번호와 같은지 확인
+		// 3. 본인 확인: 앱의 비밀번호 변경 화면에서 진행하는 이메일 인증이 완료되었는지 확인
+		EmailMessage verified = emailMessageRepository.findByEmailAndIsApprovedTrue(member.getEmail())
+			.filter(message -> PASSWORD_CHANGE_PURPOSES.contains(message.getPurpose()))
+			.orElseThrow(() -> new EmailVerificationNotApprovedException("비밀번호 변경을 위한 이메일 인증이 필요합니다."));
+		if (verified.getExpiresAt() != null && verified.getExpiresAt().isBefore(LocalDateTime.now(KST))) {
+			throw new VerificationCodeExpiredException();
+		}
+
+		// 4. 기존 비밀번호와 같은지 확인
 		if (passwordEncoder.matches(newPassword, member.getPassword())) {
 			throw new SamePasswordException();
 		}
 
-		// 4. 비밀번호 암호화 후 변경
+		// 5. 비밀번호 형식 확인
+		PasswordPolicy.validate(newPassword);
+
+		// 6. 비밀번호 암호화 후 변경
 		String encodedPassword = passwordEncoder.encode(newPassword);
 		member.changePassword(encodedPassword);
 
-		// 5. 저장
+		// 7. 저장 및 사용한 인증 정보 삭제 (재사용 방지)
 		memberRepository.save(member);
+		emailMessageRepository.delete(verified);
 	}
 
 
@@ -235,6 +251,9 @@ public class MemberService {
 		if (passwordEncoder.matches(requestDto.getNewPassword(), member.getPassword())) {
 			throw new SamePasswordException();
 		}
+
+		// 5-1. 비밀번호 형식 확인
+		PasswordPolicy.validate(requestDto.getNewPassword());
 
 		// 6. 비밀번호 암호화 후 변경
 		member.changePassword(passwordEncoder.encode(requestDto.getNewPassword()));

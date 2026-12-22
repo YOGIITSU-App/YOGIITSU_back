@@ -20,6 +20,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import com.YOGIITSU.util.PasswordPolicy;
 import java.util.regex.Pattern;
 
 @Service
@@ -106,24 +107,7 @@ public class SignUpService {
 	}
 
 	private void validatePassword(String password) {
-		if (password == null || password.isBlank()) {
-			throw new InvalidPasswordFormatException("비밀번호가 비어 있거나 null입니다.");
-		}
-		if (password.length() < 8 || password.length() > 16) {
-			throw new InvalidPasswordFormatException("비밀번호는 8자 이상 16자 이하이어야 합니다.");
-		}
-		if (!Pattern.compile("[a-zA-Z]").matcher(password).find()) {
-			throw new InvalidPasswordFormatException("비밀번호에는 영문자가 최소 1자 이상 포함되어야 합니다.");
-		}
-		if (!Pattern.compile("[0-9]").matcher(password).find()) {
-			throw new InvalidPasswordFormatException("비밀번호에는 숫자가 최소 1자 이상 포함되어야 합니다.");
-		}
-		if (password.matches(".*[^a-zA-Z0-9*!_@#$].*")) {
-			throw new InvalidPasswordFormatException("비밀번호에는 *!_@#$ 외의 특수문자는 사용할 수 없습니다.");
-		}
-		if (!password.matches(".*[*!_@#$].*")) {
-			throw new InvalidPasswordFormatException("비밀번호에는 *!_@#$ 중 최소 1자 이상의 특수문자가 포함되어야 합니다.");
-		}
+		PasswordPolicy.validate(password);
 	}
 
 	private void validateMemberId(String memberId) {

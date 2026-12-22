@@ -364,6 +364,37 @@ class AppFlowE2ETest {
 	}
 
 	@Test
+	@DisplayName("비밀번호_변경은_이메일_인증_후에만_가능")
+	void changePassword() throws Exception {
+		String memberId = "cp" + suffix;
+		String email = memberId + "@gmail.com";
+		String token = signUp(memberId, email);
+		Map<String, String> body = Map.of("newPassword", NEW_PASSWORD, "confirmPassword", NEW_PASSWORD);
+
+		// 인증 없이 변경 불가
+		MvcResult noVerify = call(patch("/members/change-password"), token, body);
+		assertThat(noVerify.getResponse().getStatus()).as("%s", json(noVerify)).isEqualTo(401);
+
+		// 앱과 같은 흐름: 현재 이메일 인증 후 변경
+		sendAndVerify(email, "EMAIL_CHANGE_OLD", token, null);
+
+		// 형식에 맞지 않는 비밀번호는 거부
+		MvcResult weak = call(patch("/members/change-password"), token,
+			Map.of("newPassword", "1", "confirmPassword", "1"));
+		assertThat(weak.getResponse().getStatus()).as("%s", json(weak)).isEqualTo(400);
+
+		MvcResult changed = call(patch("/members/change-password"), token, body);
+		assertThat(changed.getResponse().getStatus()).as("%s", json(changed)).isEqualTo(200);
+		assertThat(login(memberId, PASSWORD).getResponse().getStatus()).isEqualTo(401);
+		assertThat(login(memberId, NEW_PASSWORD).getResponse().getStatus()).isEqualTo(200);
+
+		// 인증 정보는 1회용
+		MvcResult again = call(patch("/members/change-password"), accessToken(memberId, NEW_PASSWORD),
+			Map.of("newPassword", PASSWORD, "confirmPassword", PASSWORD));
+		assertThat(again.getResponse().getStatus()).isEqualTo(401);
+	}
+
+	@Test
 	@DisplayName("이메일_변경")
 	void changeEmail() throws Exception {
 		String memberId = "ce" + suffix;

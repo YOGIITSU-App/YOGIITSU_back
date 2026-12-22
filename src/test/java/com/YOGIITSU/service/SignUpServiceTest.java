@@ -367,7 +367,7 @@ class SignUpServiceTest {
 		MemberSignUpRequestDto dto =
 			new MemberSignUpRequestDto(
 				"testuser",
-				"Test1234%^",
+				"Test1234~+",
 				"test@suwon.ac.kr",
 				"박소미"
 			);
