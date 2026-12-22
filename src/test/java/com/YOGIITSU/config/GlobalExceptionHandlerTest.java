@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -25,6 +26,13 @@ class GlobalExceptionHandlerTest {
 		public String get() {
 			return "ok";
 		}
+
+		@GetMapping("/duplicate")
+		public String duplicate() {
+			throw new org.springframework.dao.DataIntegrityViolationException(
+				"could not execute statement", new java.sql.SQLIntegrityConstraintViolationException(
+				"Duplicate entry 'secret-value' for key 'uk_test'"));
+		}
 	}
 
 	@BeforeEach
@@ -32,6 +40,17 @@ class GlobalExceptionHandlerTest {
 		mockMvc = MockMvcBuilders.standaloneSetup(new TestController())
 			.setControllerAdvice(new GlobalExceptionHandler())
 			.build();
+	}
+
+	@Test
+	@DisplayName("DB_제약_위반시_409_응답_및_상세_미노출")
+	void dataIntegrityViolation_returns409() throws Exception {
+		mockMvc.perform(get("/duplicate"))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value("RESOURCE_010"))
+			.andExpect(jsonPath("$.status").value(409))
+			.andExpect(content().string(org.hamcrest.Matchers.not(
+				org.hamcrest.Matchers.containsString("secret-value"))));
 	}
 
 	@Test

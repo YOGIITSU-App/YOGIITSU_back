@@ -27,6 +27,7 @@ import com.YOGIITSU.exception.system.SystemException;
 import com.YOGIITSU.exception.system.DatabaseException;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationServiceException;
@@ -274,6 +275,18 @@ public class GlobalExceptionHandler {
         log.error("Mail exception occurred: {}", e.getMessage(), e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ErrorResponse.of(ErrorCode.EMAIL_SEND_FAIL, null));
+    }
+
+    /**
+     * DB 제약 조건 위반 처리
+     * "조회 후 저장" 방식의 API에 같은 요청이 동시에 들어오면(더블 탭, 재시도) 유니크 제약 위반이 발생한다.
+     * 서버 오류(500)가 아니라 중복 요청(409)으로 응답한다. 제약 이름/값이 노출되지 않도록 상세 메시지는 응답하지 않는다.
+     */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ErrorResponse> handleDataIntegrityViolationException(DataIntegrityViolationException e) {
+        log.warn("Data integrity violation: {}", e.getMostSpecificCause().getClass().getSimpleName());
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ErrorResponse.of(ErrorCode.DUPLICATE_RESOURCE, null));
     }
 
     /**
