@@ -176,6 +176,8 @@ class AppFlowE2ETest {
 	@BeforeEach
 	void setUp() {
 		suffix = Long.toString(System.nanoTime() % 1_000_000_000L, 36) + (seq++);
+		// 테스트 간 인증 메일 전체 발송 한도 기록 초기화
+		attemptLimiter.reset(com.YOGIITSU.service.EmailService.SEND_GLOBAL_KEY);
 	}
 
 	// ===== helpers =====

@@ -19,8 +19,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class AttemptLimiter {
 
-	// 기록 보관 최대 기간 (가장 긴 제한 윈도우 이상)
-	private static final Duration RETENTION = Duration.ofHours(1);
+	// 기록 보관 최대 기간 (가장 긴 제한 윈도우 이상: 인증 메일 전체 일일 한도)
+	private static final Duration RETENTION = Duration.ofDays(1);
 
 	private final Map<String, Deque<Instant>> attempts = new ConcurrentHashMap<>();
 	private final Clock clock;
