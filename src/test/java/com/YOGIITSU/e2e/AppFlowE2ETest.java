@@ -457,6 +457,23 @@ class AppFlowE2ETest {
 	}
 
 	@Test
+	@DisplayName("리뷰_삭제는_관리자만_가능")
+	void reviewDeleteAdminOnly() throws Exception {
+		String memberId = "rv" + suffix;
+		String userToken = signUp(memberId, memberId + "@gmail.com");
+		String adminToken = createAdmin();
+
+		MvcResult created = call(post("/reviews"), null, Map.of(
+			"title", "E2E 리뷰", "content", "내용", "department", "컴퓨터학부", "studentId", "20250001", "name", "테스터"));
+		assertThat(created.getResponse().getStatus()).as("%s", json(created)).isEqualTo(201);
+		long reviewId = json(created).get("id").asLong();
+
+		assertThat(call(delete("/reviews/" + reviewId), null, null).getResponse().getStatus()).isEqualTo(401);
+		assertThat(call(delete("/reviews/" + reviewId), userToken, null).getResponse().getStatus()).isEqualTo(403);
+		assertThat(call(delete("/reviews/" + reviewId), adminToken, null).getResponse().getStatus()).isEqualTo(204);
+	}
+
+	@Test
 	@DisplayName("회원탈퇴")
 	void deleteAccount() throws Exception {
 		String memberId = "da" + suffix;

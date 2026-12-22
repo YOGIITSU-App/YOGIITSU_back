@@ -7,6 +7,9 @@ import com.YOGIITSU.dto.ResponseDto.ReviewResponseDto;
 import com.YOGIITSU.entity.Review;
 import com.YOGIITSU.exception.resource.ReviewNotFoundException;
 import com.YOGIITSU.repository.ReviewRepository;
+import com.YOGIITSU.exception.auth.TooManyRequestsException;
+import com.YOGIITSU.security.AttemptLimiter;
+import java.time.Duration;
 import java.util.List;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +26,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class ReviewService {
 
+	// 비로그인 등록을 허용하므로 서버 전체 기준으로 등록 횟수를 제한한다.
+	private static final String CREATE_LIMIT_KEY = "review:create";
+	private static final int CREATE_MAX_PER_HOUR = 30;
+
 	private final ReviewRepository reviewRepository;
+	private final AttemptLimiter attemptLimiter;
 
 	public List<ReviewResponseDto> getAllReviews() {
 
@@ -55,6 +63,10 @@ public class ReviewService {
 
 	@Transactional
 	public ReviewResponseDto createReview(ReviewCreateRequestDto request) {
+		if (attemptLimiter.isLimited(CREATE_LIMIT_KEY, CREATE_MAX_PER_HOUR, Duration.ofHours(1))) {
+			throw new TooManyRequestsException("리뷰 등록 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.");
+		}
+		attemptLimiter.record(CREATE_LIMIT_KEY);
 
 		Review review = request.toEntity();
 		Review savedReview = reviewRepository.save(review);

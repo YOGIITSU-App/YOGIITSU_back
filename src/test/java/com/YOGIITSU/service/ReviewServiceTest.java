@@ -27,6 +27,24 @@ class ReviewServiceTest {
 	@Mock
 	private ReviewRepository reviewRepository;
 
+	@Mock
+	private com.YOGIITSU.security.AttemptLimiter attemptLimiter;
+
+	@Test
+	@DisplayName("리뷰 등록 횟수 초과 시 거부")
+	void createReview_tooManyRequests() {
+		org.mockito.Mockito.when(attemptLimiter.isLimited(
+			org.mockito.ArgumentMatchers.eq("review:create"), org.mockito.ArgumentMatchers.anyInt(),
+			org.mockito.ArgumentMatchers.any())).thenReturn(true);
+
+		org.junit.jupiter.api.Assertions.assertThrows(
+			com.YOGIITSU.exception.auth.TooManyRequestsException.class,
+			() -> reviewService.createReview(org.mockito.Mockito.mock(
+				com.YOGIITSU.dto.RequestDto.ReviewCreateRequestDto.class)));
+		org.mockito.Mockito.verify(reviewRepository, org.mockito.Mockito.never())
+			.save(org.mockito.ArgumentMatchers.any());
+	}
+
 	@InjectMocks
 	private ReviewService reviewService;
 
