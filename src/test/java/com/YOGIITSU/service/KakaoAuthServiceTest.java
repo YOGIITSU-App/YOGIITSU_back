@@ -123,11 +123,66 @@ class KakaoAuthServiceTest {
 
 		Map<String, Object> account = new HashMap<>();
 		account.put("email", "test@kakao.com");
+		account.put("is_email_valid", true);
+		account.put("is_email_verified", true);
 		account.put("profile", profile);
 
 		Map<String, Object> userInfo = new HashMap<>();
 		userInfo.put("kakao_account", account);
 		return userInfo;
+	}
+
+	@DisplayName("카카오 로그인 실패 - 다른 앱에서 발급된 토큰")
+	@Test
+	void loginWithKakao_fail_tokenFromOtherApp() {
+		KakaoAuthService service = spy(kakaoAuthService);
+		ReflectionTestUtils.setField(service, "kakaoAppId", "111111");
+		doReturn(Map.of("id", 1L, "app_id", 999999)).when(service).getTokenInfoFromKakao("token");
+
+		assertThrows(com.YOGIITSU.exception.external.KakaoAuthException.class,
+			() -> service.loginWithKakao("token"));
+		verify(service, never()).getUserInfoFromKakao(any());
+		verify(userService, never()).processOAuthUser(any(), any(), any());
+	}
+
+	@DisplayName("카카오 로그인 성공 - 발급 앱 일치")
+	@Test
+	void loginWithKakao_success_appIdMatches() {
+		KakaoAuthService service = spy(kakaoAuthService);
+		ReflectionTestUtils.setField(service, "kakaoAppId", "111111");
+		doReturn(Map.of("id", 1L, "app_id", 111111)).when(service).getTokenInfoFromKakao("token");
+		doReturn(createKakaoUserInfo()).when(service).getUserInfoFromKakao("token");
+		when(userService.processOAuthUser("kakao", "test@kakao.com", "카카오유저")).thenReturn(createDummyMember());
+		when(jwtTokenProvider.generateToken(any(Authentication.class)))
+			.thenReturn(TokenResponseDto.builder().accessToken("access").refreshToken("refresh").build());
+
+		assertEquals("access", service.loginWithKakao("token").getAccessToken());
+	}
+
+	@DisplayName("카카오 로그인 실패 - 이메일 미인증")
+	@Test
+	void loginWithKakao_fail_emailNotVerified() {
+		KakaoAuthService service = spy(kakaoAuthService);
+		Map<String, Object> userInfo = createKakaoUserInfo();
+		((Map<String, Object>) userInfo.get("kakao_account")).put("is_email_verified", false);
+		doReturn(userInfo).when(service).getUserInfoFromKakao("token");
+
+		assertThrows(com.YOGIITSU.exception.external.KakaoAuthException.class,
+			() -> service.loginWithKakao("token"));
+		verify(userService, never()).processOAuthUser(any(), any(), any());
+	}
+
+	@DisplayName("카카오 로그인 실패 - 이메일 미제공")
+	@Test
+	void loginWithKakao_fail_emailMissing() {
+		KakaoAuthService service = spy(kakaoAuthService);
+		Map<String, Object> userInfo = createKakaoUserInfo();
+		((Map<String, Object>) userInfo.get("kakao_account")).remove("email");
+		doReturn(userInfo).when(service).getUserInfoFromKakao("token");
+
+		assertThrows(com.YOGIITSU.exception.external.KakaoAuthException.class,
+			() -> service.loginWithKakao("token"));
+		verify(userService, never()).processOAuthUser(any(), any(), any());
 	}
 
 	private Member createDummyMember() {
