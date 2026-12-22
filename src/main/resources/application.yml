@@ -102,6 +102,9 @@ apple:
   key-id: ${APPLE_KEY_ID}
   private-key-content: ${APPLE_PRIVATE_KEY_CONTENT}
   
+kakao:
+  app-id: ${KAKAO_APP_ID:}   # 카카오 앱 ID (설정 시 로그인 토큰의 발급 앱 검증)
+
 firebase:
   service-account-path: ${FIREBASE_SERVICE_ACCOUNT_PATH:}
 ---

@@ -85,6 +85,7 @@ jobs:
             export APPLE_TEAM_ID='${{ secrets.APPLE_TEAM_ID }}'
             export APPLE_KEY_ID='${{ secrets.APPLE_KEY_ID }}'
             export APPLE_PRIVATE_KEY_CONTENT='$APPLE_KEY_CONTENT_ONELINE'
+            export KAKAO_APP_ID='${{ secrets.KAKAO_APP_ID }}'
             export FIREBASE_SERVICE_ACCOUNT_JSON='${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}'
           
             cd /home/ubuntu/YOGIITSU
