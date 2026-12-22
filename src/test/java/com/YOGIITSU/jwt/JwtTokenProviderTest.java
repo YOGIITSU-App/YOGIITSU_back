@@ -696,4 +696,63 @@ class JwtTokenProviderTest {
 		assertEquals("USER", tokenResponse.getUser().getRole());
 		assertEquals("Bearer", tokenResponse.getGrantType());
 	}
+
+	private TokenResponseDto tokensFor(Long id) {
+		CustomUserDetails userDetails = new CustomUserDetails(id, "user" + id, "테스트유저", "test" + id + "@test.com",
+			"", "USER", List.of(new SimpleGrantedAuthority("USER")));
+		return jwtTokenProvider.generateToken(
+			new UsernamePasswordAuthenticationToken(userDetails, "", userDetails.getAuthorities()));
+	}
+
+	@Test
+	@DisplayName("리프레시토큰은_발급받은_회원에게만_유효")
+	void refreshToken_boundToMember() {
+		TokenResponseDto tokens = tokensFor(1L);
+
+		assertTrue(jwtTokenProvider.validateRefreshToken(tokens.getRefreshToken(), 1L));
+		assertFalse(jwtTokenProvider.validateRefreshToken(tokens.getRefreshToken(), 2L));
+	}
+
+	@Test
+	@DisplayName("액세스토큰은_리프레시토큰으로_사용할_수_없음")
+	void accessToken_notAcceptedAsRefreshToken() {
+		TokenResponseDto tokens = tokensFor(1L);
+
+		assertFalse(jwtTokenProvider.validateRefreshToken(tokens.getAccessToken(), 1L));
+	}
+
+	@Test
+	@DisplayName("리프레시토큰은_액세스토큰으로_사용할_수_없음")
+	void refreshToken_notAcceptedAsAccessToken() {
+		String refreshToken = tokensFor(1L).getRefreshToken();
+
+		assertThrows(io.jsonwebtoken.JwtException.class, () -> jwtTokenProvider.parseAndValidateToken(refreshToken));
+		assertThrows(com.YOGIITSU.exception.auth.InvalidTokenException.class,
+			() -> jwtTokenProvider.getAuthentication(refreshToken));
+		assertThrows(com.YOGIITSU.exception.auth.InvalidTokenException.class,
+			() -> jwtTokenProvider.getAuthenticationFromExpiredToken(refreshToken));
+		assertThrows(com.YOGIITSU.exception.auth.InvalidTokenException.class,
+			() -> jwtTokenProvider.getMemberId(refreshToken));
+	}
+
+	@Test
+	@DisplayName("잘못된_서명_또는_만료된_리프레시토큰_거부")
+	void refreshToken_invalidOrExpired() {
+		assertFalse(jwtTokenProvider.validateRefreshToken("not-a-jwt", 1L));
+
+		ReflectionTestUtils.setField(jwtTokenProvider, "refreshTokenExpiry", -1000L);
+		assertFalse(jwtTokenProvider.validateRefreshToken(tokensFor(1L).getRefreshToken(), 1L));
+	}
+
+	@Test
+	@DisplayName("이전_형식_리프레시토큰은_전환기간_동안_허용")
+	void legacyRefreshToken_acceptedDuringTransition() {
+		SecretKey key = Keys.hmacShaKeyFor(Decoders.BASE64.decode(SECRET_KEY));
+		String legacy = Jwts.builder()
+			.expiration(new Date(System.currentTimeMillis() + 60000L))
+			.signWith(key)
+			.compact();
+
+		assertTrue(jwtTokenProvider.validateRefreshToken(legacy, 1L));
+	}
 }

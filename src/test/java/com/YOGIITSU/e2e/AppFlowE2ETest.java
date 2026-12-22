@@ -456,6 +456,45 @@ class AppFlowE2ETest {
 		assertThat(created.getResponse().getStatus()).as("%s", json(created)).isBetween(200, 201);
 	}
 
+	private MvcResult reissue(String accessToken, String refreshToken) throws Exception {
+		return mockMvc.perform(post("/auth/reissue")
+			.header("Authorization", "Bearer " + accessToken)
+			.header("X-Refresh-Token", refreshToken)).andReturn();
+	}
+
+	@Test
+	@DisplayName("토큰_재발급은_본인의_리프레시토큰으로만_가능")
+	void tokenReissue() throws Exception {
+		String idA = "ta" + suffix;
+		String idB = "tb" + suffix;
+		signUp(idA, idA + "@gmail.com");
+		signUp(idB, idB + "@gmail.com");
+		MvcResult loginA = login(idA, PASSWORD);
+		MvcResult loginB = login(idB, PASSWORD);
+		String accessA = loginA.getResponse().getHeader("Authorization").substring(7);
+		String refreshA = loginA.getResponse().getHeader("X-Refresh-Token");
+		String accessB = loginB.getResponse().getHeader("Authorization").substring(7);
+		String refreshB = loginB.getResponse().getHeader("X-Refresh-Token");
+
+		// 다른 회원의 리프레시 토큰, 액세스 토큰을 리프레시 토큰으로 사용하는 경우 거부
+		assertThat(reissue(accessA, refreshB).getResponse().getStatus()).isEqualTo(401);
+		assertThat(reissue(accessA, accessB).getResponse().getStatus()).isEqualTo(401);
+		assertThat(reissue(accessA, accessA).getResponse().getStatus()).isEqualTo(401);
+
+		// 리프레시 토큰은 API 인증에 사용할 수 없음
+		assertThat(call(get("/mypage/profile"), refreshA, null).getResponse().getStatus()).isEqualTo(401);
+
+		// 본인의 리프레시 토큰으로는 재발급 성공, 새 액세스 토큰 사용 가능
+		MvcResult ok = reissue(accessA, refreshA);
+		assertThat(ok.getResponse().getStatus()).as("%s", json(ok)).isEqualTo(200);
+		String newAccessA = ok.getResponse().getHeader("Authorization").substring(7);
+		assertThat(call(get("/mypage/profile"), newAccessA, null).getResponse().getStatus()).isEqualTo(200);
+
+		// 탈퇴한 회원은 재발급 불가
+		assertThat(call(delete("/members/delete"), newAccessA, null).getResponse().getStatus()).isBetween(200, 204);
+		assertThat(reissue(accessA, refreshA).getResponse().getStatus()).isEqualTo(401);
+	}
+
 	@Test
 	@DisplayName("회원탈퇴")
 	void deleteAccount() throws Exception {
