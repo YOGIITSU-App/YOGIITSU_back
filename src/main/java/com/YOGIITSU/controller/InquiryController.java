@@ -12,10 +12,12 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.groups.Default;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -43,7 +45,8 @@ public class InquiryController {
 	@Operation(summary = "문의 등록")
 	@PostMapping
 	public ResponseEntity<String> createInquiry(
-		@RequestBody @Valid InquiryRequestDto requestDto,
+		@RequestBody @Validated({Default.class, InquiryRequestDto.OnCreate.class})
+		InquiryRequestDto requestDto,
 		HttpServletRequest request) {
 
 		Long memberId = extractMemberIdFromToken(request); // 로그인 필수
@@ -87,7 +90,7 @@ public class InquiryController {
 	@PutMapping("/{inquiryId}")
 	public ResponseEntity<InquiryResponseDto> updateInquiry(
 		@PathVariable Long inquiryId,
-		@RequestBody InquiryRequestDto requestDto,
+		@RequestBody @Valid InquiryRequestDto requestDto, // 길이만 검증 (제목/내용 중 하나만 보내도 됨)
 		HttpServletRequest request) {
 
 		Long memberId = extractMemberIdFromToken(request);
