@@ -179,7 +179,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleEntityNotFoundException(EntityNotFoundException e) {
         log.warn("Entity not found exception occurred: {}", e.getMessage(), e);
         return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(ErrorResponse.of(ErrorCode.MEMBER_NOT_FOUND, null));
+                .body(ErrorResponse.of(ErrorCode.RESOURCE_NOT_FOUND, null));
     }
 
     /**
