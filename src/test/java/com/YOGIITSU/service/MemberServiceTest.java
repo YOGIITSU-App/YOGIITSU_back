@@ -43,6 +43,14 @@ class MemberServiceTest {
 	@Mock
 	private AuthenticationManagerBuilder authenticationManagerBuilder;
 	@Mock
+	private com.YOGIITSU.repository.FavoriteRepository favoriteRepository;
+	@Mock
+	private com.YOGIITSU.repository.RecentSearchRepository recentSearchRepository;
+	@Mock
+	private com.YOGIITSU.repository.FcmTokenRepository fcmTokenRepository;
+	@Mock
+	private com.YOGIITSU.repository.NoticeRepository noticeRepository;
+	@Mock
 	private com.YOGIITSU.security.AttemptLimiter attemptLimiter;
 	@Mock
 	private AuthenticationManager authenticationManager;
@@ -209,6 +217,29 @@ class MemberServiceTest {
 		verify(memberRepository).findByMemberId(memberId);
 		verify(memberRepository).delete(member);
 		verify(memberRepository).existsByMemberId(memberId);
+
+		// 회원 삭제 전에 연관 데이터를 먼저 삭제한다
+		org.mockito.InOrder order = inOrder(favoriteRepository, recentSearchRepository, fcmTokenRepository,
+			emailMessageRepository, memberRepository);
+		order.verify(favoriteRepository).deleteAllByMember(member);
+		order.verify(recentSearchRepository).deleteAllByMember(member);
+		order.verify(fcmTokenRepository).deleteAllByMember(member);
+		order.verify(emailMessageRepository).deleteByEmail("test@email.com");
+		order.verify(memberRepository).delete(member);
+	}
+
+	@DisplayName("회원탈퇴_실패_작성한_공지사항_있음")
+	@Test
+	void deleteMember_fail_hasNotices() {
+		Member member = createDummyMember("admin1", "admin@email.com");
+		when(memberRepository.findByMemberId("admin1")).thenReturn(Optional.of(member));
+		when(noticeRepository.existsByMember(member)).thenReturn(true);
+
+		assertThrows(com.YOGIITSU.exception.user.MemberHasNoticesException.class,
+			() -> memberService.deleteMember("admin1"));
+
+		verify(memberRepository, never()).delete(any());
+		verify(favoriteRepository, never()).deleteAllByMember(any());
 	}
 
 	@DisplayName("회원탈퇴_실패_회원없음")

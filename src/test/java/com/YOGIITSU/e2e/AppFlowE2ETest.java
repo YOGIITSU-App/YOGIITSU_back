@@ -555,4 +555,45 @@ class AppFlowE2ETest {
 		assertThat(deleted.getResponse().getStatus()).as("%s", json(deleted)).isBetween(200, 204);
 		assertThat(login(memberId, PASSWORD).getResponse().getStatus()).isEqualTo(401);
 	}
+
+	@Autowired
+	private com.YOGIITSU.repository.BuildingRepository buildingRepository;
+
+	@Autowired
+	private com.YOGIITSU.repository.FavoriteRepository favoriteRepository;
+
+	@Autowired
+	private com.YOGIITSU.repository.RecentSearchRepository recentSearchRepository;
+
+	@Autowired
+	private com.YOGIITSU.repository.FcmTokenRepository fcmTokenRepository;
+
+	@Test
+	@DisplayName("회원탈퇴_즐겨찾기_최근검색어_FCM토큰이_있어도_성공")
+	void deleteAccountWithRelatedData() throws Exception {
+		String memberId = "dr" + suffix;
+		String token = signUp(memberId, memberId + "@gmail.com");
+		Long id = memberRepository.findByMemberId(memberId).orElseThrow().getId();
+		Long buildingId = buildingRepository.save(
+			com.YOGIITSU.entity.Building.builder().name("E2E건물" + suffix).build()).getId();
+		String fcmToken = "fcm-token-" + suffix;
+
+		// 앱 사용으로 쌓이는 연관 데이터 생성
+		MvcResult favorite = call(post("/favorites/" + buildingId), token, null);
+		assertThat(favorite.getResponse().getStatus()).as("%s", json(favorite)).isBetween(200, 201);
+		MvcResult search = call(post("/search/save"), token, Map.of("keyword", "검색어" + suffix));
+		assertThat(search.getResponse().getStatus()).as("%s", json(search)).isBetween(200, 201);
+		MvcResult fcm = call(post("/fcm/token"), token, Map.of("token", fcmToken));
+		assertThat(fcm.getResponse().getStatus()).as("%s", json(fcm)).isBetween(200, 201);
+
+		MvcResult deleted = call(delete("/members/delete"), token, null);
+		assertThat(deleted.getResponse().getStatus()).as("%s", json(deleted)).isBetween(200, 204);
+
+		assertThat(memberRepository.findByMemberId(memberId)).isEmpty();
+		assertThat(favoriteRepository.existsByMemberIdAndBuildingId(id, buildingId)).isFalse();
+		assertThat(recentSearchRepository.findAll().stream()
+			.anyMatch(rs -> rs.getKeyword().equals("검색어" + suffix))).isFalse();
+		assertThat(fcmTokenRepository.findByToken(fcmToken)).isEmpty();
+		assertThat(login(memberId, PASSWORD).getResponse().getStatus()).isEqualTo(401);
+	}
 }
