@@ -34,6 +34,11 @@ public class JwtTokenProvider {
 
 	private static final String AUTHORITIES_KEY = "auth";
 	private static final String BEARER_PREFIX = "Bearer ";
+	private static final String TOKEN_TYPE_KEY = "typ";
+	private static final String TOKEN_TYPE_ACCESS = "access";
+	private static final String TOKEN_TYPE_REFRESH = "refresh";
+	// 이전 형식 리프레시 토큰 허용 여부 (전환 기간용, #266)
+	private static final boolean ACCEPT_LEGACY_REFRESH_TOKEN = true;
 
 	// secretKey를 Base64로 디코딩해 HMAC-SHA 키를 생성
 	public JwtTokenProvider(@Value("${jwt.secret}") String secretKey) {
@@ -65,8 +70,8 @@ public class JwtTokenProvider {
 			now
 		);
 
-		// RefreshToken 생성
-		String refreshToken = createRefreshToken(now);
+		// RefreshToken 생성 (발급 대상 회원에 귀속)
+		String refreshToken = createRefreshToken(userDetails, now);
 
 		// UserResponseDto 생성
 		UserResponseDto userResponseDto = UserResponseDto.builder()
@@ -95,13 +100,16 @@ public class JwtTokenProvider {
 			.claim("email", userDetails.getEmail())
 			.claim("role", userDetails.getRole())
 			.claim(AUTHORITIES_KEY, authorities)
+			.claim(TOKEN_TYPE_KEY, TOKEN_TYPE_ACCESS)
 			.expiration(expiry)
 			.signWith(key, SignatureAlgorithm.HS256)
 			.compact();
 	}
 
-	private String createRefreshToken(long now) {
+	private String createRefreshToken(CustomUserDetails userDetails, long now) {
 		return Jwts.builder()
+			.subject(String.valueOf(userDetails.getId())) // 발급 대상 회원
+			.claim(TOKEN_TYPE_KEY, TOKEN_TYPE_REFRESH)
 			.setExpiration(new Date(now + refreshTokenExpiry)) // 만료 시간 설정
 			.signWith(key, SignatureAlgorithm.HS256) // 서명 생성
 			.compact();
@@ -117,6 +125,7 @@ public class JwtTokenProvider {
 		// 토큰을 복호화하여 클레임 추출
 		Claims claims = parseClaims(accessToken)
 			.orElseThrow(() -> new RuntimeException("권한 정보가 없는 토큰입니다."));
+		rejectRefreshToken(claims);
 
 		// 권한 정보가 없으면 기본값으로 "ROLE_USER"를 설정
 		String authoritiesClaim = claims.get(AUTHORITIES_KEY, String.class);
@@ -217,6 +226,10 @@ public class JwtTokenProvider {
 			log.warn("Invalid JWT Token for reissue", e);
 			throw new InvalidTokenException();
 		}
+		rejectRefreshToken(claims);
+		if (claims.getSubject() == null) {
+			throw new InvalidTokenException();
+		}
 
 		// 권한 정보가 없으면 기본값으로 "ROLE_USER"를 설정
 		String authoritiesClaim = claims.get(AUTHORITIES_KEY, String.class);
@@ -257,6 +270,7 @@ public class JwtTokenProvider {
 	public Long getMemberId(String accessToken) {
 		Claims claims = parseClaims(accessToken)
 			.orElseThrow(() -> new InvalidTokenException());
+		rejectRefreshToken(claims);
 
 		try {
 			return Long.valueOf(claims.getSubject());
@@ -273,9 +287,54 @@ public class JwtTokenProvider {
 	 * @throws io.jsonwebtoken.JwtException 토큰이 유효하지 않은 경우
 	 */
 	public void parseAndValidateToken(String token) {
-		Jwts.parser()
+		Claims claims = Jwts.parser()
 			.setSigningKey(key)
 			.build()
-			.parseClaimsJws(token);
+			.parseClaimsJws(token)
+			.getBody();
+		// 리프레시 토큰은 API 인증(액세스 토큰)으로 사용할 수 없다.
+		if (TOKEN_TYPE_REFRESH.equals(claims.get(TOKEN_TYPE_KEY, String.class))) {
+			throw new MalformedJwtException("Refresh token cannot be used as an access token");
+		}
+	}
+
+	/**
+	 * 리프레시 토큰 검증 (재발급 시 사용)
+	 * 서명/만료를 확인하고, 해당 회원에게 발급된 리프레시 토큰인지 확인한다.
+	 *
+	 * @param refreshToken 리프레시 토큰
+	 * @param memberId     재발급 대상 회원 ID (액세스 토큰의 회원)
+	 */
+	public boolean validateRefreshToken(String refreshToken, Long memberId) {
+		Claims claims;
+		try {
+			claims = Jwts.parser()
+				.setSigningKey(key)
+				.build()
+				.parseClaimsJws(refreshToken)
+				.getBody();
+		} catch (JwtException | IllegalArgumentException e) {
+			log.warn("Invalid refresh token: {}", e.getClass().getSimpleName());
+			return false;
+		}
+
+		String type = claims.get(TOKEN_TYPE_KEY, String.class);
+		String subject = claims.getSubject();
+
+		// 이전 형식(회원 정보/종류 없음)의 리프레시 토큰: 배포 전에 발급된 토큰의 강제 로그아웃을 피하기 위해
+		// 전환 기간 동안만 허용한다. 리프레시 토큰 최대 유효기간이 지난 뒤 이 분기를 제거한다. (#266)
+		if (type == null && subject == null) {
+			return ACCEPT_LEGACY_REFRESH_TOKEN;
+		}
+
+		return TOKEN_TYPE_REFRESH.equals(type)
+			&& memberId != null
+			&& String.valueOf(memberId).equals(subject);
+	}
+
+	private void rejectRefreshToken(Claims claims) {
+		if (TOKEN_TYPE_REFRESH.equals(claims.get(TOKEN_TYPE_KEY, String.class))) {
+			throw new InvalidTokenException();
+		}
 	}
 }

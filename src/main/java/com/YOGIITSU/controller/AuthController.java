@@ -3,7 +3,10 @@ package com.YOGIITSU.controller;
 import com.YOGIITSU.exception.auth.InvalidTokenException;
 import com.YOGIITSU.exception.auth.MissingTokenException;
 import com.YOGIITSU.dto.ResponseDto.TokenResponseDto;
+import com.YOGIITSU.entity.Member;
+import com.YOGIITSU.jwt.CustomUserDetails;
 import com.YOGIITSU.jwt.JwtTokenProvider;
+import com.YOGIITSU.repository.MemberRepository;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -13,6 +16,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
 	private final JwtTokenProvider jwtTokenProvider;
+	private final MemberRepository memberRepository;
 
 	@Operation(
 		summary = "토큰 재발급",
@@ -64,12 +69,24 @@ public class AuthController {
 
 		String accessToken = accessTokenHeader.replace("Bearer ", "");
 
-		if (!jwtTokenProvider.validateToken(refreshToken)) {
+		// 1. 만료된 AccessToken에서도 사용자 정보 추출 가능 (서명 검증 포함)
+		Authentication expired = jwtTokenProvider.getAuthenticationFromExpiredToken(accessToken);
+		Long memberId = ((CustomUserDetails) expired.getPrincipal()).getId();
+
+		// 2. RefreshToken이 유효하고, 같은 회원에게 발급된 것인지 확인
+		if (!jwtTokenProvider.validateRefreshToken(refreshToken, memberId)) {
 			throw new InvalidTokenException();
 		}
 
-		// 만료된 AccessToken에서도 사용자 정보 추출 가능
-		Authentication authentication = jwtTokenProvider.getAuthenticationFromExpiredToken(accessToken);
+		// 3. 회원이 여전히 존재하는지 확인하고, 현재 회원 정보(권한 등) 기준으로 재발급
+		Member member = memberRepository.findById(memberId)
+			.orElseThrow(InvalidTokenException::new);
+		CustomUserDetails userDetails = new CustomUserDetails(
+			member.getId(), member.getMemberId(), member.getUserName(), member.getEmail(),
+			"", member.getRole(), member.getAuthorities());
+		Authentication authentication = new UsernamePasswordAuthenticationToken(
+			userDetails, "", userDetails.getAuthorities());
+
 		TokenResponseDto newTokens = jwtTokenProvider.generateToken(authentication);
 
 		HttpHeaders headers = new HttpHeaders();
