@@ -63,6 +63,20 @@ class ReviewControllerTest {
 	}
 
 	@Test
+	@DisplayName("limit 상한 초과 시 최대값 적용")
+	void getAllReviews_limitCapped() throws Exception {
+		when(reviewService.getReviewsWithPagination(1, 50))
+			.thenReturn(mock(ReviewPageResponseDto.class));
+
+		mockMvc.perform(get("/reviews")
+				.param("page", "1")
+				.param("limit", "100000"))
+			.andExpect(status().isOk());
+
+		verify(reviewService).getReviewsWithPagination(1, 50);
+	}
+
+	@Test
 	@DisplayName("page, limit 음수일 경우 기본값 적용")
 	void getAllReviews_defaultValue() throws Exception {
 		when(reviewService.getReviewsWithPagination(1, 6))

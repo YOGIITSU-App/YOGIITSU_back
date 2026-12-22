@@ -6,6 +6,7 @@ import com.YOGIITSU.dto.ResponseDto.ReviewResponseDto;
 import com.YOGIITSU.service.ReviewService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -30,6 +31,7 @@ public class ReviewController {
 
 	private static final int DEFAULT_PAGE = 1;
 	private static final int DEFAULT_LIMIT = 6;
+	private static final int MAX_LIMIT = 50;
 
 	@GetMapping
 	public ResponseEntity<ReviewPageResponseDto> getAllReviews(
@@ -42,6 +44,9 @@ public class ReviewController {
 		}
 		if (limit < 1) {
 			limit = DEFAULT_LIMIT;
+		}
+		if (limit > MAX_LIMIT) {
+			limit = MAX_LIMIT;
 		}
 
 		ReviewPageResponseDto response = reviewService.getReviewsWithPagination(page, limit);
@@ -56,6 +61,7 @@ public class ReviewController {
 	}
 
 	@DeleteMapping("/{id}")
+	@PreAuthorize("@adminAuthorization.isAdmin(authentication)")
 	public ResponseEntity<Void> deleteReview(@PathVariable Long id) {
 		reviewService.deleteReview(id);
 		return ResponseEntity.noContent().build();
