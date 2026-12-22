@@ -42,8 +42,11 @@ public class RecentSearchService {
 		}
 
 		// alias 기반으로 building 매핑
+		// 정확히 일치하는 별칭을 우선하고, 없을 때만 부분 일치로 찾는다.
+		// (짧은 검색어가 부분 일치로 의도와 다른 건물에 연결되는 것을 줄인다)
 		Building matchedBuilding = buildingAliasRepository
-			.findFirstByAliasContainingOrderByIdAsc(keyword)
+			.findFirstByAliasOrderByIdAsc(keyword)
+			.or(() -> buildingAliasRepository.findFirstByAliasContainingOrderByIdAsc(keyword))
 			.map(BuildingAlias::getBuilding)
 			.orElse(null);
 
@@ -75,13 +78,13 @@ public class RecentSearchService {
 		Member member = memberRepository.findByMemberId(memberId)
 			.orElseThrow(() -> new MemberNotFoundException(memberId));
 
-		List<RecentSearch> searchList = recentSearchRepository.findByMemberAndBuildingId(member,
-			buildingId);
+		List<RecentSearch> searchList = recentSearchRepository
+			.findByMemberAndBuildingIdOrderBySearchedAtDesc(member, buildingId);
 		if (searchList.isEmpty()) {
 			throw new InvalidArgumentException("해당 건물과 연결된 검색어가 없습니다.");
 		}
 
-		// 가장 최근 항목 하나만 삭제
+		// 가장 최근 항목 하나만 삭제 (최근 검색 순으로 조회했으므로 첫 번째 항목)
 		recentSearchRepository.delete(searchList.get(0));
 	}
 

@@ -72,6 +72,33 @@ class RecentSearchServiceTest {
 		verify(recentSearchRepository).save(any(RecentSearch.class));
 	}
 
+	@DisplayName("검색어저장_성공_정확히_일치하는_별칭_우선")
+	@Test
+	void saveSearchKeyword_success_exactAliasPreferred() {
+		// given
+		String memberId = "testMember";
+		String keyword = "도서관";
+		Member member = createDummyMember();
+		Building exactBuilding = createDummyBuilding();
+		BuildingAlias exactAlias = createDummyBuildingAlias(exactBuilding, keyword);
+
+		when(memberRepository.findByMemberId(memberId)).thenReturn(Optional.of(member));
+		when(recentSearchRepository.findByMemberOrderBySearchedAtDesc(member)).thenReturn(
+			new ArrayList<>());
+		when(buildingAliasRepository.findFirstByAliasOrderByIdAsc(keyword))
+			.thenReturn(Optional.of(exactAlias));
+
+		// when
+		recentSearchService.saveSearchKeyword(memberId, keyword);
+
+		// then: 정확 일치가 있으면 부분 일치 조회를 하지 않고 그 건물에 연결한다
+		verify(buildingAliasRepository, never()).findFirstByAliasContainingOrderByIdAsc(any());
+		org.mockito.ArgumentCaptor<RecentSearch> captor =
+			org.mockito.ArgumentCaptor.forClass(RecentSearch.class);
+		verify(recentSearchRepository).save(captor.capture());
+		assertSame(exactBuilding, captor.getValue().getBuilding());
+	}
+
 	@DisplayName("검색어저장_성공_건물매칭안됨")
 	@Test
 	void saveSearchKeyword_success_withoutBuilding() {
@@ -285,7 +312,7 @@ class RecentSearchServiceTest {
 		List<RecentSearch> searchList = List.of(recentSearch);
 
 		when(memberRepository.findByMemberId(memberId)).thenReturn(Optional.of(member));
-		when(recentSearchRepository.findByMemberAndBuildingId(member, buildingId)).thenReturn(
+		when(recentSearchRepository.findByMemberAndBuildingIdOrderBySearchedAtDesc(member, buildingId)).thenReturn(
 			searchList);
 		doNothing().when(recentSearchRepository).delete(recentSearch);
 
@@ -295,7 +322,7 @@ class RecentSearchServiceTest {
 
 		// then
 		verify(memberRepository).findByMemberId(memberId);
-		verify(recentSearchRepository).findByMemberAndBuildingId(member, buildingId);
+		verify(recentSearchRepository).findByMemberAndBuildingIdOrderBySearchedAtDesc(member, buildingId);
 		verify(recentSearchRepository).delete(recentSearch);
 	}
 
@@ -312,7 +339,7 @@ class RecentSearchServiceTest {
 		List<RecentSearch> searchList = List.of(search1, search2);
 
 		when(memberRepository.findByMemberId(memberId)).thenReturn(Optional.of(member));
-		when(recentSearchRepository.findByMemberAndBuildingId(member, buildingId)).thenReturn(
+		when(recentSearchRepository.findByMemberAndBuildingIdOrderBySearchedAtDesc(member, buildingId)).thenReturn(
 			searchList);
 		doNothing().when(recentSearchRepository).delete(search1);
 
@@ -339,7 +366,7 @@ class RecentSearchServiceTest {
 			() -> recentSearchService.deleteSearchKeywordByBuildingId(memberId, buildingId));
 
 		verify(memberRepository).findByMemberId(memberId);
-		verify(recentSearchRepository, never()).findByMemberAndBuildingId(any(), any());
+		verify(recentSearchRepository, never()).findByMemberAndBuildingIdOrderBySearchedAtDesc(any(), any());
 		verify(recentSearchRepository, never()).delete(any());
 	}
 
@@ -353,7 +380,7 @@ class RecentSearchServiceTest {
 		List<RecentSearch> searchList = new ArrayList<>();
 
 		when(memberRepository.findByMemberId(memberId)).thenReturn(Optional.of(member));
-		when(recentSearchRepository.findByMemberAndBuildingId(member, buildingId)).thenReturn(
+		when(recentSearchRepository.findByMemberAndBuildingIdOrderBySearchedAtDesc(member, buildingId)).thenReturn(
 			searchList);
 
 		// when, then
@@ -361,7 +388,7 @@ class RecentSearchServiceTest {
 			() -> recentSearchService.deleteSearchKeywordByBuildingId(memberId, buildingId));
 
 		verify(memberRepository).findByMemberId(memberId);
-		verify(recentSearchRepository).findByMemberAndBuildingId(member, buildingId);
+		verify(recentSearchRepository).findByMemberAndBuildingIdOrderBySearchedAtDesc(member, buildingId);
 		verify(recentSearchRepository, never()).delete(any());
 	}
 
