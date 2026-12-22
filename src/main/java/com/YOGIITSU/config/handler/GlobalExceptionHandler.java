@@ -58,7 +58,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(BaseException.class)
     public ResponseEntity<ErrorResponse> handleBaseException(BaseException e) {
-        log.warn("Custom exception occurred: {}", e.getMessage(), e);
+        logBusinessException("Custom exception occurred", e);
         return ResponseEntity.status(e.getErrorCode().getHttpStatus())
                 .body(ErrorResponse.of(e.getErrorCode(), e.getDetailMessage()));
     }
@@ -74,7 +74,7 @@ public class GlobalExceptionHandler {
             EmailVerificationNotApprovedException.class
     })
     public ResponseEntity<ErrorResponse> handleAuthenticationException(BaseException e) {
-        log.warn("Authentication exception occurred: {}", e.getMessage(), e);
+        logBusinessException("Authentication exception occurred", e);
         return ResponseEntity.status(e.getErrorCode().getHttpStatus())
                 .body(ErrorResponse.of(e.getErrorCode(), e.getDetailMessage()));
     }
@@ -87,7 +87,7 @@ public class GlobalExceptionHandler {
             AdminAccessDeniedException.class
     })
     public ResponseEntity<ErrorResponse> handleAuthorizationException(BaseException e) {
-        log.warn("Authorization exception occurred: {}", e.getMessage(), e);
+        logBusinessException("Authorization exception occurred", e);
         return ResponseEntity.status(e.getErrorCode().getHttpStatus())
                 .body(ErrorResponse.of(e.getErrorCode(), e.getDetailMessage()));
     }
@@ -105,7 +105,7 @@ public class GlobalExceptionHandler {
             EmailNotRegisteredException.class
     })
     public ResponseEntity<ErrorResponse> handleUserException(BaseException e) {
-        log.warn("User exception occurred: {}", e.getMessage(), e);
+        logBusinessException("User exception occurred", e);
         return ResponseEntity.status(e.getErrorCode().getHttpStatus())
                 .body(ErrorResponse.of(e.getErrorCode(), e.getDetailMessage()));
     }
@@ -123,7 +123,7 @@ public class GlobalExceptionHandler {
             ResourceException.class
     })
     public ResponseEntity<ErrorResponse> handleResourceException(BaseException e) {
-        log.warn("Resource exception occurred: {}", e.getMessage(), e);
+        logBusinessException("Resource exception occurred", e);
         return ResponseEntity.status(e.getErrorCode().getHttpStatus())
                 .body(ErrorResponse.of(e.getErrorCode(), e.getDetailMessage()));
     }
@@ -139,7 +139,7 @@ public class GlobalExceptionHandler {
             ExternalServiceException.class
     })
     public ResponseEntity<ErrorResponse> handleExternalServiceException(BaseException e) {
-        log.warn("External service exception occurred: {}", e.getMessage(), e);
+        logBusinessException("External service exception occurred", e);
         return ResponseEntity.status(e.getErrorCode().getHttpStatus())
                 .body(ErrorResponse.of(e.getErrorCode(), e.getDetailMessage()));
     }
@@ -150,7 +150,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(AuthenticationServiceException.class)
     public ResponseEntity<ErrorResponse> handleAuthenticationServiceException(AuthenticationServiceException e) {
-        log.warn("Authentication service exception occurred: {}", e.getMessage(), e);
+        log.warn("Authentication service exception occurred: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(ErrorResponse.of(ErrorCode.UNAUTHORIZED, null));
     }
@@ -187,7 +187,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleHttpMessageNotReadableException(HttpMessageNotReadableException e) {
-        log.warn("JSON parsing exception occurred: {}", e.getMessage(), e);
+        log.warn("JSON parsing exception occurred: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.VALIDATION_ERROR, "요청 형식이 올바르지 않습니다. JSON 형식을 확인해주세요."));
     }
@@ -197,7 +197,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleValidationException(MethodArgumentNotValidException e) {
-        log.warn("Validation exception occurred: {}", e.getMessage(), e);
+        log.warn("Validation exception occurred: {}", e.getMessage());
 
         // 안전한 오류 메시지 추출
         String errorMessage = "요청 값이 유효하지 않습니다.";
@@ -228,7 +228,7 @@ public class GlobalExceptionHandler {
             EmailRequiredException.class
     })
     public ResponseEntity<ErrorResponse> handleValidationException(BaseException e) {
-        log.warn("Validation exception occurred: {}", e.getMessage(), e);
+        logBusinessException("Validation exception occurred", e);
         return ResponseEntity.status(e.getErrorCode().getHttpStatus())
                 .body(ErrorResponse.of(e.getErrorCode(), e.getDetailMessage()));
     }
@@ -241,7 +241,7 @@ public class GlobalExceptionHandler {
             MethodArgumentTypeMismatchException.class
     })
     public ResponseEntity<ErrorResponse> handleRequestParameterException(Exception e) {
-        log.warn("Request parameter exception occurred: {}", e.getMessage(), e);
+        log.warn("Request parameter exception occurred: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.INVALID_ARGUMENT, "요청 파라미터가 올바르지 않습니다."));
     }
@@ -251,7 +251,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(InvalidArgumentException.class)
     public ResponseEntity<ErrorResponse> handleInvalidArgumentException(InvalidArgumentException e) {
-        log.warn("Invalid argument exception occurred: {}", e.getMessage(), e);
+        logBusinessException("Invalid argument exception occurred", e);
         return ResponseEntity.status(e.getErrorCode().getHttpStatus())
                 .body(ErrorResponse.of(e.getErrorCode(), null));
     }
@@ -261,7 +261,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ErrorResponse> handleIllegalArgumentException(IllegalArgumentException e) {
-        log.warn("Illegal argument exception occurred: {}", e.getMessage(), e);
+        log.warn("Illegal argument exception occurred: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.INVALID_ARGUMENT, null));
     }
@@ -335,5 +335,18 @@ public class GlobalExceptionHandler {
         log.error("Unexpected exception occurred: {}", e.getMessage(), e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(ErrorResponse.of(ErrorCode.INTERNAL_SERVER_ERROR, "서버 내부 오류가 발생했습니다."));
+    }
+
+    /**
+     * 비즈니스 예외 로그
+     * 4xx(클라이언트 오류)는 일상적으로 발생하므로 메시지만 기록하고,
+     * 5xx(서버 오류)만 스택트레이스를 함께 기록한다.
+     */
+    private void logBusinessException(String label, BaseException e) {
+        if (e.getErrorCode().getHttpStatus().is5xxServerError()) {
+            log.error("{}: {}", label, e.getMessage(), e);
+        } else {
+            log.warn("{}: {}", label, e.getMessage());
+        }
     }
 }

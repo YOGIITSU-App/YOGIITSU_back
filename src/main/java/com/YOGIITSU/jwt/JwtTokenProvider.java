@@ -170,13 +170,13 @@ public class JwtTokenProvider {
 			return true; // 유효한 토큰
 
 		} catch (io.jsonwebtoken.security.SecurityException | MalformedJwtException e) {
-			log.warn("Invalid JWT Token", e); // 잘못된 서명 또는 구조
+			log.warn("Invalid JWT Token: {}", e.getClass().getSimpleName()); // 잘못된 서명 또는 구조
 		} catch (ExpiredJwtException e) {
-			log.warn("Expired JWT Token", e); // 만료된 토큰
+			log.warn("Expired JWT Token"); // 만료된 토큰 (재발급 시마다 발생하므로 스택트레이스 생략)
 		} catch (UnsupportedJwtException e) {
-			log.warn("Unsupported JWT Token", e); // 지원되지 않는 토큰
+			log.warn("Unsupported JWT Token: {}", e.getClass().getSimpleName()); // 지원되지 않는 토큰
 		} catch (IllegalArgumentException e) {
-			log.warn("JWT claims string is empty.", e); // 클레임이 비어 있음
+			log.warn("JWT claims string is empty."); // 클레임이 비어 있음
 		}
 		return false; // 유효하지 않은 토큰
 	}
@@ -223,7 +223,7 @@ public class JwtTokenProvider {
 		} catch (io.jsonwebtoken.security.SecurityException | MalformedJwtException | 
 		         UnsupportedJwtException | IllegalArgumentException e) {
 			// 서명 오류, 형식 오류 등은 유효하지 않은 토큰으로 처리
-			log.warn("Invalid JWT Token for reissue", e);
+			log.warn("Invalid JWT Token for reissue: {}", e.getClass().getSimpleName());
 			throw new InvalidTokenException();
 		}
 		rejectRefreshToken(claims);
