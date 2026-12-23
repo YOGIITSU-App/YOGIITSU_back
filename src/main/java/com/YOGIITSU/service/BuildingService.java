@@ -49,7 +49,7 @@ public class BuildingService {
 	 * @throws BuildingNotFoundException 건물이 존재하지 않을 경우 발생하는 예외
 	 */
 	private Building findBuildingById(Long buildingId) {
-		return buildingRepository.findByIdWithAllRelations(buildingId)
+		return buildingRepository.findByIdWithFacilities(buildingId)
 			.orElseThrow(() -> new BuildingNotFoundException(buildingId));
 	}
 
