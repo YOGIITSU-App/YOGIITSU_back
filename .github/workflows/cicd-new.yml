@@ -114,3 +114,42 @@ jobs:
             docker ps -a
             exit 1
           "
+
+      # 배포 결과를 Discord로 알림 (DISCORD_WEBHOOK_URL 시크릿이 없으면 건너뜀)
+      - name: Notify Discord
+        if: always()
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          JOB_STATUS: ${{ job.status }}
+          BRANCH: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL is not set. Skipping notification."
+            exit 0
+          fi
+          if [ "$BRANCH" = "main" ]; then TARGET="prod"; else TARGET="dev"; fi
+          case "$JOB_STATUS" in
+            success)   TITLE="✅ [$TARGET] 배포 성공"; COLOR=3066993 ;;
+            cancelled) TITLE="⚪ [$TARGET] 배포 취소"; COLOR=9807270 ;;
+            *)         TITLE="🚨 [$TARGET] 배포 실패"; COLOR=15158332 ;;
+          esac
+          SUBJECT=$(printf '%s' "$COMMIT_MESSAGE" | head -n 1 | cut -c1-200)
+          PAYLOAD=$(jq -n \
+            --arg title "$TITLE" \
+            --arg desc "$SUBJECT" \
+            --arg branch "$BRANCH" \
+            --arg sha "${COMMIT_SHA:0:7}" \
+            --arg actor "$ACTOR" \
+            --arg url "$RUN_URL" \
+            --argjson color "$COLOR" \
+            '{embeds: [{title: $title, description: $desc, url: $url, color: $color,
+               fields: [{name: "브랜치", value: $branch, inline: true},
+                        {name: "커밋", value: $sha, inline: true},
+                        {name: "실행자", value: $actor, inline: true}]}],
+              allowed_mentions: {parse: []}}')
+          curl -sS -o /dev/null -w "discord: %{http_code}\n" -H "Content-Type: application/json" \
+            -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL" || echo "Discord notification failed (ignored)"

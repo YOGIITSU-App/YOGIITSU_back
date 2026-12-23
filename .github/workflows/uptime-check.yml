@@ -1,0 +1,73 @@
+name: Uptime Check
+
+# prod/dev 서버의 공개 API를 주기적으로 호출해, 응답이 없으면 Discord로 알린다.
+# - GitHub Actions 예약 실행은 수 분 지연될 수 있고, 저장소에 60일간 활동이 없으면 자동으로 비활성화된다.
+# - 배포 중 재기동(1~2분)으로 인한 오탐을 줄이기 위해 30초 간격으로 4회까지 재시도한다.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: uptime-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: prod
+            url: https://yogiitsu.app/buildings
+          - name: dev
+            url: https://dev.yogiitsu.app/buildings
+    steps:
+      - name: Check ${{ matrix.name }}
+        id: check
+        env:
+          TARGET_URL: ${{ matrix.url }}
+        run: |
+          STATUS="000"
+          for i in 1 2 3 4; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$TARGET_URL" || true)
+            echo "attempt $i: $STATUS"
+            if [ "$STATUS" = "200" ]; then
+              echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            [ "$i" -lt 4 ] && sleep 30
+          done
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          exit 1
+
+      - name: Notify Discord on failure
+        if: failure()
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TARGET_NAME: ${{ matrix.name }}
+          TARGET_URL: ${{ matrix.url }}
+          STATUS: ${{ steps.check.outputs.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL is not set. Skipping notification."
+            exit 0
+          fi
+          if [ "$STATUS" = "000" ]; then DETAIL="응답 없음 (연결 실패 또는 시간 초과)"; else DETAIL="HTTP $STATUS"; fi
+          PAYLOAD=$(jq -n \
+            --arg title "🚨 [$TARGET_NAME] 서버 응답 이상" \
+            --arg desc "약 2분간 4회 호출했지만 정상 응답(200)을 받지 못했습니다." \
+            --arg target "$TARGET_URL" \
+            --arg detail "$DETAIL" \
+            --arg url "$RUN_URL" \
+            '{embeds: [{title: $title, description: $desc, url: $url, color: 15158332,
+               fields: [{name: "대상", value: $target, inline: false},
+                        {name: "마지막 응답", value: $detail, inline: true}]}],
+              allowed_mentions: {parse: []}}')
+          curl -sS -o /dev/null -w "discord: %{http_code}\n" -H "Content-Type: application/json" \
+            -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL" || echo "Discord notification failed (ignored)"
