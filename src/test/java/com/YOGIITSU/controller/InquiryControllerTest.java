@@ -387,6 +387,54 @@ class InquiryControllerTest {
             .andExpect(status().isBadRequest());
     }
 
+    @DisplayName("문의수정_성공_제목만_전달")
+    @Test
+    void updateInquiry_success_titleOnly() throws Exception {
+        Long inquiryId = 1L;
+        Long memberId = 1L;
+        stubAuthAsMember(memberId);
+
+        Inquiry inquiry = inquiry(inquiryId, "새 제목", "기존 내용", "김보통",
+            InquiryState.PROCESSING);
+        when(
+            inquiryService.updateInquiry(eq(inquiryId), eq(memberId), any(InquiryRequestDto.class)))
+            .thenReturn(new InquiryResponseDto(inquiry, true));
+
+        // 수정은 제목/내용 중 하나만 보내도 검증을 통과해야 한다
+        mockMvc.perform(put("/inquiries/{inquiryId}", inquiryId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"inquiryTitle\":\"새 제목\"}"))
+            .andExpect(status().isOk());
+    }
+
+    @DisplayName("문의수정_실패_제목_길이초과")
+    @Test
+    void updateInquiry_fail_titleTooLong() throws Exception {
+        String longTitle = "가".repeat(256);
+
+        mockMvc.perform(put("/inquiries/{inquiryId}", 1L)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"inquiryTitle\":\"" + longTitle + "\",\"inquiryContent\":\"내용\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_001"));
+
+        verify(inquiryService, never()).updateInquiry(any(), any(), any());
+    }
+
+    @DisplayName("문의등록_실패_내용_길이초과")
+    @Test
+    void createInquiry_fail_contentTooLong() throws Exception {
+        String longContent = "가".repeat(5001);
+
+        mockMvc.perform(post("/inquiries")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"inquiryTitle\":\"제목\",\"inquiryContent\":\"" + longContent + "\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("VALIDATION_001"));
+
+        verify(inquiryService, never()).createInquiry(any(), any());
+    }
+
     /* ================= DELETE ================= */
 
     @DisplayName("문의삭제_성공")
