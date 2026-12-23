@@ -26,7 +26,8 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
 	boolean existsByMemberId(String memberId);
 
 	// userName을 기준으로 이름 중복 여부 확인 메서드
-	Optional<Member> findByUserName(String userName);
+	// (user_name에는 유니크 제약이 없어 같은 이름이 여러 건일 수 있으므로 단건 조회 대신 존재 여부로 확인)
+	boolean existsByUserName(String userName);
 
 	boolean existsByEmail(String email);
 }
