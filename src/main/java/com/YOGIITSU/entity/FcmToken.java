@@ -34,4 +34,9 @@ public class FcmToken {
 	protected void onCreate() {
 		this.createdAt = LocalDateTime.now();
 	}
+
+	// 같은 기기(토큰)에서 다른 계정으로 로그인한 경우 토큰의 귀속 회원을 변경한다.
+	public void assignTo(Member member) {
+		this.member = member;
+	}
 }

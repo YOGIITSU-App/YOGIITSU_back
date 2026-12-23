@@ -15,6 +15,7 @@ import com.google.firebase.messaging.SendResponse;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,17 +31,42 @@ public class FcmService {
 	private final FcmTokenRepository fcmTokenRepository;
 	private final MemberRepository memberRepository;
 
-	@Transactional
+	/**
+	 * FCM 토큰 등록 (같은 요청을 여러 번 보내도 결과가 같다)
+	 * - 이미 등록된 토큰이면 현재 로그인한 회원으로 귀속을 갱신한다.
+	 * - 동시 요청으로 유니크 제약 위반이 발생해도 이미 등록된 것이므로 성공으로 처리한다.
+	 *
+	 * 메서드 전체를 하나의 트랜잭션으로 묶지 않는다. 유니크 제약 위반이 발생하면 트랜잭션이
+	 * rollback-only가 되어 예외를 잡아도 커밋 시점에 실패하기 때문이다. (리포지토리 호출 단위 트랜잭션 사용)
+	 */
 	public void saveToken(FcmTokenRequestDto dto, Long memberId) {
-		if (fcmTokenRepository.findByToken(dto.getToken()).isPresent()) {
-			return;
-		}
 		Member member = memberRepository.findById(memberId)
 			.orElseThrow(() -> new MemberNotFoundException("memberId=" + memberId));
-		FcmToken fcmToken = FcmToken.builder()
-			.member(member)
-			.token(dto.getToken())
-			.build();
+
+		FcmToken existing = fcmTokenRepository.findByToken(dto.getToken()).orElse(null);
+		if (existing != null) {
+			assignIfOwnedByOtherMember(existing, member);
+			return;
+		}
+
+		try {
+			fcmTokenRepository.saveAndFlush(FcmToken.builder()
+				.member(member)
+				.token(dto.getToken())
+				.build());
+		} catch (DataIntegrityViolationException e) {
+			// 같은 토큰의 동시 등록 요청: 먼저 저장된 행의 귀속만 확인한다.
+			fcmTokenRepository.findByToken(dto.getToken())
+				.ifPresent(saved -> assignIfOwnedByOtherMember(saved, member));
+		}
+	}
+
+	private void assignIfOwnedByOtherMember(FcmToken fcmToken, Member member) {
+		Member owner = fcmToken.getMember();
+		if (owner != null && owner.getId().equals(member.getId())) {
+			return;
+		}
+		fcmToken.assignTo(member);
 		fcmTokenRepository.save(fcmToken);
 	}
 
