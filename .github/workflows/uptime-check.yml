@@ -2,6 +2,7 @@ name: Uptime Check
 
 # prod/dev 서버의 공개 API를 주기적으로 호출해, 응답이 없으면 Discord로 알린다.
 # - GitHub Actions 예약 실행은 수 분 지연될 수 있고, 저장소에 60일간 활동이 없으면 자동으로 비활성화된다.
+# - 서버 부담을 줄이기 위해 응답이 가장 작은 공개 API(회원 수 조회, 약 20바이트)를 호출한다. DB 조회를 포함하므로 앱과 DB를 함께 확인한다.
 # - 배포 중 재기동(1~2분)으로 인한 오탐을 줄이기 위해 30초 간격으로 4회까지 재시도한다.
 on:
   schedule:
@@ -23,9 +24,9 @@ jobs:
       matrix:
         include:
           - name: prod
-            url: https://yogiitsu.app/buildings
+            url: https://yogiitsu.app/members/count
           - name: dev
-            url: https://dev.yogiitsu.app/buildings
+            url: https://dev.yogiitsu.app/members/count
     steps:
       - name: Check ${{ matrix.name }}
         id: check

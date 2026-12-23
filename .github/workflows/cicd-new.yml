@@ -115,12 +115,11 @@ jobs:
             exit 1
           "
 
-      # 배포 결과를 Discord로 알림 (DISCORD_WEBHOOK_URL 시크릿이 없으면 건너뜀)
-      - name: Notify Discord
-        if: always()
+      # 배포 실패 시에만 Discord로 알림 (성공/취소는 알리지 않음, DISCORD_WEBHOOK_URL 시크릿이 없으면 건너뜀)
+      - name: Notify Discord on failure
+        if: failure()
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          JOB_STATUS: ${{ job.status }}
           BRANCH: ${{ github.ref_name }}
           COMMIT_SHA: ${{ github.sha }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
@@ -132,11 +131,8 @@ jobs:
             exit 0
           fi
           if [ "$BRANCH" = "main" ]; then TARGET="prod"; else TARGET="dev"; fi
-          case "$JOB_STATUS" in
-            success)   TITLE="✅ [$TARGET] 배포 성공"; COLOR=3066993 ;;
-            cancelled) TITLE="⚪ [$TARGET] 배포 취소"; COLOR=9807270 ;;
-            *)         TITLE="🚨 [$TARGET] 배포 실패"; COLOR=15158332 ;;
-          esac
+          TITLE="🚨 [$TARGET] 배포 실패"
+          COLOR=15158332
           SUBJECT=$(printf '%s' "$COMMIT_MESSAGE" | head -n 1 | cut -c1-200)
           PAYLOAD=$(jq -n \
             --arg title "$TITLE" \
