@@ -91,6 +91,32 @@ class RecentSearchControllerTest {
 		verify(recentSearchService).saveSearchKeyword(memberId, keyword);
 	}
 
+	@DisplayName("검색어저장_실패_검색어_빈값")
+	@Test
+	void saveSearchKeyword_fail_blankKeyword() throws Exception {
+		mockMvc.perform(post("/search/save")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("VALIDATION_001"));
+
+		verify(recentSearchService, never()).saveSearchKeyword(any(), any());
+	}
+
+	@DisplayName("검색어저장_실패_검색어_길이초과")
+	@Test
+	void saveSearchKeyword_fail_keywordTooLong() throws Exception {
+		SearchKeywordRequestDto request = new SearchKeywordRequestDto("가".repeat(101));
+
+		mockMvc.perform(post("/search/save")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content(objectMapper.writeValueAsString(request)))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("VALIDATION_001"));
+
+		verify(recentSearchService, never()).saveSearchKeyword(any(), any());
+	}
+
 	@DisplayName("검색어저장_실패_토큰없음")
 	@Test
 	void saveSearchKeyword_fail_missingToken() throws Exception {

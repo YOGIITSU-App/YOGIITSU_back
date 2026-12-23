@@ -3,6 +3,7 @@ package com.YOGIITSU.service;
 import com.YOGIITSU.exception.auth.EmailVerificationNotApprovedException;
 import com.YOGIITSU.exception.auth.VerificationCodeExpiredException;
 import com.YOGIITSU.exception.auth.InvalidLoginException;
+import com.YOGIITSU.exception.user.MemberHasNoticesException;
 import com.YOGIITSU.exception.user.MemberNotFoundException;
 import com.YOGIITSU.exception.user.PasswordMismatchException;
 import com.YOGIITSU.exception.user.PasswordNotEqualsException;
@@ -22,7 +23,11 @@ import com.YOGIITSU.entity.Member;
 import com.YOGIITSU.jwt.CustomUserDetails;
 import com.YOGIITSU.jwt.JwtTokenProvider;
 import com.YOGIITSU.repository.EmailMessageRepository;
+import com.YOGIITSU.repository.FavoriteRepository;
+import com.YOGIITSU.repository.FcmTokenRepository;
 import com.YOGIITSU.repository.MemberRepository;
+import com.YOGIITSU.repository.NoticeRepository;
+import com.YOGIITSU.repository.RecentSearchRepository;
 import java.util.HashMap;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -52,6 +57,10 @@ public class MemberService {
 	private final PasswordEncoder passwordEncoder;
 	private final EmailMessageRepository emailMessageRepository;
 	private final AttemptLimiter attemptLimiter;
+	private final FavoriteRepository favoriteRepository;
+	private final RecentSearchRepository recentSearchRepository;
+	private final FcmTokenRepository fcmTokenRepository;
+	private final NoticeRepository noticeRepository;
 
 	// 로그인 실패 제한: 같은 아이디로 15분 내 5회 실패 시 잠금
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
@@ -157,15 +166,27 @@ public class MemberService {
 		Member member = memberRepository.findByMemberId(memberId)
 			.orElseThrow(MemberNotFoundException::new);
 
-		// 2. 회원 정보 삭제
+		// 2. 작성한 공지사항이 있는 회원(관리자)은 탈퇴할 수 없다. (공지사항은 삭제하지 않음)
+		if (noticeRepository.existsByMember(member)) {
+			throw new MemberHasNoticesException();
+		}
+
+		// 3. 회원을 참조하는 연관 데이터 삭제 (FK 제약으로 회원 삭제가 실패하지 않도록 먼저 정리)
+		//    문의는 Member.inquiries의 cascade로 함께 삭제된다.
+		favoriteRepository.deleteAllByMember(member);
+		recentSearchRepository.deleteAllByMember(member);
+		fcmTokenRepository.deleteAllByMember(member);
+		emailMessageRepository.deleteByEmail(member.getEmail());
+
+		// 4. 회원 정보 삭제
 		memberRepository.delete(member);
 
-		// 3. 회원 삭제 후 존재 여부 확인
+		// 5. 회원 삭제 후 존재 여부 확인
 		if (memberRepository.existsByMemberId(memberId)) {
 			throw new SystemException(ErrorCode.DATABASE_ERROR, "회원 탈퇴 실패: 회원 정보가 삭제되지 않았습니다.");
 		}
 
-		// 4. 로그 기록
+		// 6. 로그 기록
 		logger.info("회원 탈퇴: {}", memberId);
 	}
 

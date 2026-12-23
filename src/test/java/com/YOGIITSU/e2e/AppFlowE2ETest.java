@@ -260,6 +260,33 @@ class AppFlowE2ETest {
 	// ===== scenarios =====
 
 	@Test
+	@DisplayName("같은_이름의_회원이_여러명이어도_회원가입_이름중복은_409")
+	void signUpDuplicateUserName() throws Exception {
+		// 소셜 가입은 이름 중복을 허용하므로 같은 이름의 회원이 2명 이상 존재할 수 있다
+		String sameName = "dup" + USER_SEQ.incrementAndGet();
+		for (int i = 0; i < 2; i++) {
+			memberRepository.save(Member.builder()
+				.memberId("kakao_" + suffix + i)
+				.password(passwordEncoder.encode(PASSWORD))
+				.email("dn" + suffix + i + "@gmail.com")
+				.userName(sameName)
+				.role("USER")
+				.provider("kakao")
+				.joinAt(LocalDateTime.now())
+				.build());
+		}
+
+		String memberId = "dn" + suffix;
+		String email = memberId + "x@gmail.com";
+		sendAndVerify(email, "SIGNUP", null, null);
+		MvcResult signup = call(post("/members/signup"), null,
+			Map.of("memberId", memberId, "password", PASSWORD, "email", email, "userName", sameName));
+
+		assertThat(signup.getResponse().getStatus()).as("%s", json(signup)).isEqualTo(409);
+		assertThat(json(signup).get("code").asText()).isEqualTo("USER_002");
+	}
+
+	@Test
 	@DisplayName("회원가입_로그인_및_인증토큰에_코드_미포함")
 	void signUpAndLogin() throws Exception {
 		String email = "su" + suffix + "@gmail.com";
@@ -430,6 +457,38 @@ class AppFlowE2ETest {
 		attemptLimiter.reset("login:" + memberId);
 	}
 
+	@Autowired
+	private jakarta.persistence.EntityManagerFactory entityManagerFactory;
+
+	@Test
+	@DisplayName("문의_목록_조회는_작성자_수와_무관하게_쿼리_1회")
+	void inquiryListQueryCount() throws Exception {
+		// 서로 다른 작성자의 문의 3건
+		for (int i = 0; i < 3; i++) {
+			String memberId = "il" + i + suffix;
+			String token = signUp(memberId, memberId + "@gmail.com");
+			MvcResult created = call(post("/inquiries"), token,
+				Map.of("inquiryTitle", "N+1 확인 " + i, "inquiryContent", "내용"));
+			assertThat(created.getResponse().getStatus()).as("%s", json(created)).isEqualTo(201);
+		}
+
+		org.hibernate.stat.Statistics statistics = entityManagerFactory
+			.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+		boolean enabledBefore = statistics.isStatisticsEnabled();
+		statistics.setStatisticsEnabled(true);
+		try {
+			statistics.clear();
+			MvcResult list = call(get("/inquiries"), null, null);
+
+			assertThat(list.getResponse().getStatus()).isEqualTo(200);
+			assertThat(json(list).size()).isGreaterThanOrEqualTo(3);
+			// 작성자를 문의와 함께 조회하므로 작성자 수만큼의 추가 쿼리가 없어야 한다
+			assertThat(statistics.getPrepareStatementCount()).as("문의 목록 조회 쿼리 수").isEqualTo(1);
+		} finally {
+			statistics.setStatisticsEnabled(enabledBefore);
+		}
+	}
+
 	@Test
 	@DisplayName("문의_관리자답변_권한")
 	void inquiryAndAdminAnswer() throws Exception {
@@ -553,6 +612,47 @@ class AppFlowE2ETest {
 
 		MvcResult deleted = call(delete("/members/delete"), token, null);
 		assertThat(deleted.getResponse().getStatus()).as("%s", json(deleted)).isBetween(200, 204);
+		assertThat(login(memberId, PASSWORD).getResponse().getStatus()).isEqualTo(401);
+	}
+
+	@Autowired
+	private com.YOGIITSU.repository.BuildingRepository buildingRepository;
+
+	@Autowired
+	private com.YOGIITSU.repository.FavoriteRepository favoriteRepository;
+
+	@Autowired
+	private com.YOGIITSU.repository.RecentSearchRepository recentSearchRepository;
+
+	@Autowired
+	private com.YOGIITSU.repository.FcmTokenRepository fcmTokenRepository;
+
+	@Test
+	@DisplayName("회원탈퇴_즐겨찾기_최근검색어_FCM토큰이_있어도_성공")
+	void deleteAccountWithRelatedData() throws Exception {
+		String memberId = "dr" + suffix;
+		String token = signUp(memberId, memberId + "@gmail.com");
+		Long id = memberRepository.findByMemberId(memberId).orElseThrow().getId();
+		Long buildingId = buildingRepository.save(
+			com.YOGIITSU.entity.Building.builder().name("E2E건물" + suffix).build()).getId();
+		String fcmToken = "fcm-token-" + suffix;
+
+		// 앱 사용으로 쌓이는 연관 데이터 생성
+		MvcResult favorite = call(post("/favorites/" + buildingId), token, null);
+		assertThat(favorite.getResponse().getStatus()).as("%s", json(favorite)).isBetween(200, 201);
+		MvcResult search = call(post("/search/save"), token, Map.of("keyword", "검색어" + suffix));
+		assertThat(search.getResponse().getStatus()).as("%s", json(search)).isBetween(200, 201);
+		MvcResult fcm = call(post("/fcm/token"), token, Map.of("token", fcmToken));
+		assertThat(fcm.getResponse().getStatus()).as("%s", json(fcm)).isBetween(200, 201);
+
+		MvcResult deleted = call(delete("/members/delete"), token, null);
+		assertThat(deleted.getResponse().getStatus()).as("%s", json(deleted)).isBetween(200, 204);
+
+		assertThat(memberRepository.findByMemberId(memberId)).isEmpty();
+		assertThat(favoriteRepository.existsByMemberIdAndBuildingId(id, buildingId)).isFalse();
+		assertThat(recentSearchRepository.findAll().stream()
+			.anyMatch(rs -> rs.getKeyword().equals("검색어" + suffix))).isFalse();
+		assertThat(fcmTokenRepository.findByToken(fcmToken)).isEmpty();
 		assertThat(login(memberId, PASSWORD).getResponse().getStatus()).isEqualTo(401);
 	}
 }

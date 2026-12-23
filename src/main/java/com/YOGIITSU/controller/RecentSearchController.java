@@ -9,6 +9,7 @@ import com.YOGIITSU.jwt.JwtTokenProvider;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -38,7 +39,7 @@ public class RecentSearchController {
 	)
 	@PostMapping("/save")
 	public ResponseEntity<Map<String, String>> saveSearchKeyword(
-		@RequestBody SearchKeywordRequestDto request, HttpServletRequest httpRequest) {
+		@RequestBody @Valid SearchKeywordRequestDto request, HttpServletRequest httpRequest) {
 
 		// 1. JWT 토큰 검증
 		String accessToken = jwtTokenProvider.resolveToken(httpRequest);

@@ -26,6 +26,11 @@ public interface RecentSearchRepository extends JpaRepository<RecentSearch, Long
 	// 특정 회원의 모든 검색어 삭제
 	void deleteByMember(Member member);
 
+	// 특정 회원의 모든 검색어 삭제 (회원 탈퇴 시, 벌크 삭제)
+	@Modifying
+	@Query("DELETE FROM RecentSearch rs WHERE rs.member = :member")
+	void deleteAllByMember(@Param("member") Member member);
+
 	// 특정 회원과 건물에 대한 검색어 조회 (최근 검색 순)
 	List<RecentSearch> findByMemberAndBuildingIdOrderBySearchedAtDesc(Member member, Long buildingId);
 

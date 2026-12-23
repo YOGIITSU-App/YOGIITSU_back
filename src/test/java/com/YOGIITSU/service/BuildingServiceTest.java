@@ -46,7 +46,7 @@ class BuildingServiceTest {
 			.isFavorite(true)
 			.build();
 
-		when(buildingRepository.findByIdWithAllRelations(buildingId)).thenReturn(
+		when(buildingRepository.findByIdWithFacilities(buildingId)).thenReturn(
 			Optional.of(building));
 		when(favoriteRepository.existsByMemberIdAndBuildingId(memberId, buildingId)).thenReturn(
 			true);
@@ -59,7 +59,7 @@ class BuildingServiceTest {
 		// then
 		assertNotNull(result);
 		assertEquals(expectedResponse, result);
-		verify(buildingRepository).findByIdWithAllRelations(buildingId);
+		verify(buildingRepository).findByIdWithFacilities(buildingId);
 		verify(favoriteRepository).existsByMemberIdAndBuildingId(memberId, buildingId);
 		verify(buildingConverter).convertToBuildingDetailResponseDto(building, true);
 	}
@@ -75,7 +75,7 @@ class BuildingServiceTest {
 			.isFavorite(false)
 			.build();
 
-		when(buildingRepository.findByIdWithAllRelations(buildingId)).thenReturn(
+		when(buildingRepository.findByIdWithFacilities(buildingId)).thenReturn(
 			Optional.of(building));
 		when(favoriteRepository.existsByMemberIdAndBuildingId(memberId, buildingId)).thenReturn(
 			false);
@@ -88,7 +88,7 @@ class BuildingServiceTest {
 		// then
 		assertNotNull(result);
 		assertEquals(expectedResponse, result);
-		verify(buildingRepository).findByIdWithAllRelations(buildingId);
+		verify(buildingRepository).findByIdWithFacilities(buildingId);
 		verify(favoriteRepository).existsByMemberIdAndBuildingId(memberId, buildingId);
 		verify(buildingConverter).convertToBuildingDetailResponseDto(building, false);
 	}
@@ -104,7 +104,7 @@ class BuildingServiceTest {
 			.isFavorite(false)
 			.build();
 
-		when(buildingRepository.findByIdWithAllRelations(buildingId)).thenReturn(
+		when(buildingRepository.findByIdWithFacilities(buildingId)).thenReturn(
 			Optional.of(building));
 		when(buildingConverter.convertToBuildingDetailResponseDto(building, false))
 			.thenReturn(expectedResponse);
@@ -115,7 +115,7 @@ class BuildingServiceTest {
 		// then
 		assertNotNull(result);
 		assertEquals(expectedResponse, result);
-		verify(buildingRepository).findByIdWithAllRelations(buildingId);
+		verify(buildingRepository).findByIdWithFacilities(buildingId);
 		verify(favoriteRepository, never()).existsByMemberIdAndBuildingId(any(), any());
 		verify(buildingConverter).convertToBuildingDetailResponseDto(building, false);
 	}
@@ -126,13 +126,13 @@ class BuildingServiceTest {
 		// given
 		Long buildingId = 999L;
 		Long memberId = 1L;
-		when(buildingRepository.findByIdWithAllRelations(buildingId)).thenReturn(Optional.empty());
+		when(buildingRepository.findByIdWithFacilities(buildingId)).thenReturn(Optional.empty());
 
 		// when, then
 		assertThrows(BuildingNotFoundException.class,
 			() -> buildingService.getBuildingDetail(buildingId, memberId));
 
-		verify(buildingRepository).findByIdWithAllRelations(buildingId);
+		verify(buildingRepository).findByIdWithFacilities(buildingId);
 		verify(favoriteRepository, never()).existsByMemberIdAndBuildingId(any(), any());
 		verify(buildingConverter, never()).convertToBuildingDetailResponseDto(any(), anyBoolean());
 	}

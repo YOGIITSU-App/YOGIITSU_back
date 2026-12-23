@@ -73,7 +73,7 @@ class SignUpServiceTest {
 	void register_success() {
 		when(memberRepository.findByEmail(any())).thenReturn(Optional.empty());
 		when(memberRepository.findByMemberId(any())).thenReturn(Optional.empty());
-		when(memberRepository.findByUserName(any())).thenReturn(Optional.empty());
+		when(memberRepository.existsByUserName(any())).thenReturn(false);
 		when(emailMessageRepository.findByEmailAndIsApprovedTrue(any()))
 			.thenReturn(Optional.of(validEmailMessage()));
 		when(passwordEncoder.encode(any())).thenReturn("ENCODED");
@@ -247,8 +247,7 @@ class SignUpServiceTest {
 		when(emailMessageRepository.findByEmailAndIsApprovedTrue(any()))
 			.thenReturn(Optional.of(validEmailMessage()));
 		when(memberRepository.findByMemberId(any())).thenReturn(Optional.empty());
-		when(memberRepository.findByUserName(any()))
-			.thenReturn(Optional.of(mock(Member.class)));
+		when(memberRepository.existsByUserName(any())).thenReturn(true);
 
 		assertThatThrownBy(() -> signUpService.register(validDto()))
 			.isInstanceOf(UsernameAlreadyExistsException.class);
@@ -269,7 +268,7 @@ class SignUpServiceTest {
 		when(emailMessageRepository.findByEmailAndIsApprovedTrue(any()))
 			.thenReturn(Optional.of(validEmailMessage()));
 		when(memberRepository.findByMemberId(any())).thenReturn(Optional.empty());
-		when(memberRepository.findByUserName(any())).thenReturn(Optional.empty());
+		when(memberRepository.existsByUserName(any())).thenReturn(false);
 
 		assertThatThrownBy(() -> signUpService.register(dto))
 			.isInstanceOf(InvalidUsernameFormatException.class);
@@ -294,7 +293,7 @@ class SignUpServiceTest {
 		when(emailMessageRepository.findByEmailAndIsApprovedTrue(any()))
 			.thenReturn(Optional.of(validEmailMessage()));
 		when(memberRepository.findByMemberId(any())).thenReturn(Optional.empty());
-		when(memberRepository.findByUserName(any())).thenReturn(Optional.empty());
+		when(memberRepository.existsByUserName(any())).thenReturn(false);
 
 		assertThatThrownBy(() -> signUpService.register(dto))
 			.isInstanceOf(InvalidPasswordFormatException.class);
@@ -315,7 +314,7 @@ class SignUpServiceTest {
 		when(emailMessageRepository.findByEmailAndIsApprovedTrue(any()))
 			.thenReturn(Optional.of(validEmailMessage()));
 		when(memberRepository.findByMemberId(any())).thenReturn(Optional.empty());
-		when(memberRepository.findByUserName(any())).thenReturn(Optional.empty());
+		when(memberRepository.existsByUserName(any())).thenReturn(false);
 
 		assertThatThrownBy(() -> signUpService.register(dto))
 			.isInstanceOf(InvalidPasswordFormatException.class);
@@ -335,7 +334,7 @@ class SignUpServiceTest {
 		when(emailMessageRepository.findByEmailAndIsApprovedTrue(any()))
 			.thenReturn(Optional.of(validEmailMessage()));
 		when(memberRepository.findByMemberId(any())).thenReturn(Optional.empty());
-		when(memberRepository.findByUserName(any())).thenReturn(Optional.empty());
+		when(memberRepository.existsByUserName(any())).thenReturn(false);
 
 		assertThatThrownBy(() -> signUpService.register(dto))
 			.isInstanceOf(InvalidPasswordFormatException.class);
@@ -355,7 +354,7 @@ class SignUpServiceTest {
 		when(emailMessageRepository.findByEmailAndIsApprovedTrue(any()))
 			.thenReturn(Optional.of(validEmailMessage()));
 		when(memberRepository.findByMemberId(any())).thenReturn(Optional.empty());
-		when(memberRepository.findByUserName(any())).thenReturn(Optional.empty());
+		when(memberRepository.existsByUserName(any())).thenReturn(false);
 
 		assertThatThrownBy(() -> signUpService.register(dto))
 			.isInstanceOf(InvalidPasswordFormatException.class);
@@ -375,7 +374,7 @@ class SignUpServiceTest {
 		when(emailMessageRepository.findByEmailAndIsApprovedTrue(any()))
 			.thenReturn(Optional.of(validEmailMessage()));
 		when(memberRepository.findByMemberId(any())).thenReturn(Optional.empty());
-		when(memberRepository.findByUserName(any())).thenReturn(Optional.empty());
+		when(memberRepository.existsByUserName(any())).thenReturn(false);
 
 		assertThatThrownBy(() -> signUpService.register(dto))
 			.isInstanceOf(InvalidPasswordFormatException.class);
@@ -395,7 +394,7 @@ class SignUpServiceTest {
 		when(emailMessageRepository.findByEmailAndIsApprovedTrue(any()))
 			.thenReturn(Optional.of(validEmailMessage()));
 		when(memberRepository.findByMemberId(any())).thenReturn(Optional.empty());
-		when(memberRepository.findByUserName(any())).thenReturn(Optional.empty());
+		when(memberRepository.existsByUserName(any())).thenReturn(false);
 
 		assertThatThrownBy(() -> signUpService.register(dto))
 			.isInstanceOf(InvalidPasswordFormatException.class);

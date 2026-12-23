@@ -36,6 +36,7 @@ public enum ErrorCode {
 	SAME_EMAIL("USER_006", "기존 이메일과 동일한 이메일로는 변경할 수 없습니다.", HttpStatus.BAD_REQUEST),
 	EMAIL_NOT_REGISTERED("USER_007", "가입 이력이 없는 이메일입니다.", HttpStatus.NOT_FOUND),
 	EMAIL_MISMATCH("USER_008", "이메일 정보가 일치하지 않습니다.", HttpStatus.BAD_REQUEST),
+	MEMBER_HAS_NOTICES("USER_009", "작성한 공지사항이 있어 탈퇴할 수 없습니다.", HttpStatus.CONFLICT),
 
 	// 리소스 관련 (3000번대)
 	BUILDING_NOT_FOUND("RESOURCE_001", "존재하지 않는 건물입니다.", HttpStatus.NOT_FOUND),
@@ -47,6 +48,7 @@ public enum ErrorCode {
 	FAVORITE_NOT_FOUND("RESOURCE_007", "존재하지 않는 즐겨찾기입니다.", HttpStatus.NOT_FOUND),
 	RESOURCE_NOT_FOUND("RESOURCE_008", "요청하신 리소스를 찾을 수 없습니다.", HttpStatus.NOT_FOUND),
 	REVIEW_NOT_FOUND("RESOURCE_009", "존재하지 않는 리뷰입니다.", HttpStatus.NOT_FOUND),
+	DUPLICATE_RESOURCE("RESOURCE_010", "이미 처리되었거나 중복된 요청입니다.", HttpStatus.CONFLICT),
 
 	// 외부 서비스 관련 (4000번대)
 	APPLE_AUTH_FAIL("EXTERNAL_001", "Apple 인증에 실패했습니다.", HttpStatus.UNAUTHORIZED),
