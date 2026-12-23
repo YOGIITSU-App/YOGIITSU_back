@@ -7,6 +7,7 @@ import java.util.Set;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -30,6 +31,11 @@ public interface FavoriteRepository extends JpaRepository<Favorite, Long> {
 	 * @param memberId 사용자의 ID
 	 * @return 즐겨찾기한 건물 ID의 Set
 	 */
+	// 특정 회원의 모든 즐겨찾기 삭제 (회원 탈퇴 시)
+	@Modifying
+	@Query("DELETE FROM Favorite f WHERE f.member = :member")
+	void deleteAllByMember(@Param("member") Member member);
+
 	@Query("SELECT f.building.id FROM Favorite f WHERE f.member.id = :memberId")
 	Set<Long> findBuildingIdsByMemberId(@Param("memberId") Long memberId);
 }
