@@ -457,6 +457,38 @@ class AppFlowE2ETest {
 		attemptLimiter.reset("login:" + memberId);
 	}
 
+	@Autowired
+	private jakarta.persistence.EntityManagerFactory entityManagerFactory;
+
+	@Test
+	@DisplayName("문의_목록_조회는_작성자_수와_무관하게_쿼리_1회")
+	void inquiryListQueryCount() throws Exception {
+		// 서로 다른 작성자의 문의 3건
+		for (int i = 0; i < 3; i++) {
+			String memberId = "il" + i + suffix;
+			String token = signUp(memberId, memberId + "@gmail.com");
+			MvcResult created = call(post("/inquiries"), token,
+				Map.of("inquiryTitle", "N+1 확인 " + i, "inquiryContent", "내용"));
+			assertThat(created.getResponse().getStatus()).as("%s", json(created)).isEqualTo(201);
+		}
+
+		org.hibernate.stat.Statistics statistics = entityManagerFactory
+			.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+		boolean enabledBefore = statistics.isStatisticsEnabled();
+		statistics.setStatisticsEnabled(true);
+		try {
+			statistics.clear();
+			MvcResult list = call(get("/inquiries"), null, null);
+
+			assertThat(list.getResponse().getStatus()).isEqualTo(200);
+			assertThat(json(list).size()).isGreaterThanOrEqualTo(3);
+			// 작성자를 문의와 함께 조회하므로 작성자 수만큼의 추가 쿼리가 없어야 한다
+			assertThat(statistics.getPrepareStatementCount()).as("문의 목록 조회 쿼리 수").isEqualTo(1);
+		} finally {
+			statistics.setStatisticsEnabled(enabledBefore);
+		}
+	}
+
 	@Test
 	@DisplayName("문의_관리자답변_권한")
 	void inquiryAndAdminAnswer() throws Exception {
