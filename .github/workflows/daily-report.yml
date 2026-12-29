@@ -1,0 +1,113 @@
+name: Daily Status Report
+
+# 하루 한 번 서비스 상태를 Discord로 요약해 보낸다.
+# - GitHub Actions 예약 실행은 지연될 수 있어 정확한 시각은 보장되지 않는다. (설정: 매일 09:07 KST)
+# - DISCORD_WEBHOOK_URL 시크릿이 없으면 전송을 건너뛴다.
+on:
+  schedule:
+    - cron: '7 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  issues: read
+  pull-requests: read
+  contents: read
+
+concurrency:
+  group: daily-report
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Collect status and notify Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -u
+
+          # 1) 서버 응답: 3회 호출해 상태 코드와 응답 시간(중간값) 측정
+          check() {
+            local url="$1" codes="" times=""
+            for i in 1 2 3; do
+              out=$(curl -s -o /tmp/body.json -w "%{http_code} %{time_total}" --max-time 10 "$url" || echo "000 0")
+              codes="$codes ${out%% *}"
+              times="$times ${out##* }"
+              sleep 1
+            done
+            local last=$(echo $codes | awk '{print $NF}')
+            local median=$(echo $times | tr ' ' '\n' | sort -n | sed -n '2p')
+            local ms=$(awk -v t="$median" 'BEGIN{printf "%d", t*1000}')
+            echo "$last $ms"
+          }
+          read PROD_CODE PROD_MS <<< "$(check https://yogiitsu.app/members/count)"
+          MEMBERS=$(jq -r '.memberCount // "-"' /tmp/body.json 2>/dev/null || echo "-")
+          read DEV_CODE DEV_MS <<< "$(check https://dev.yogiitsu.app/members/count)"
+
+          status_line() { # name code ms
+            if [ "$2" = "200" ]; then echo "🟢 $1 정상 (${3}ms)"; else echo "🔴 $1 이상 (HTTP $2)"; fi
+          }
+          SERVER=$(printf '%s\n%s' "$(status_line prod "$PROD_CODE" "$PROD_MS")" "$(status_line dev "$DEV_CODE" "$DEV_MS")")
+
+          # 2) 인증서 남은 기간
+          cert_days() {
+            local end
+            end=$(echo | openssl s_client -connect "$1:443" -servername "$1" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
+            if [ -z "$end" ]; then echo "-1"; else echo $(( ( $(date -d "$end" +%s) - $(date +%s) ) / 86400 )); fi
+          }
+          CERT_DAYS=$(cert_days yogiitsu.app)
+          if [ "$CERT_DAYS" -lt 0 ]; then CERT="⚪ 확인 실패"
+          elif [ "$CERT_DAYS" -lt 14 ]; then CERT="🔴 ${CERT_DAYS}일 남음 (갱신 필요)"
+          else CERT="🟢 ${CERT_DAYS}일 남음"; fi
+
+          # 3) 최근 24시간 배포 결과
+          SINCE=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          RUNS=$(gh api "repos/$REPO/actions/workflows/cicd-new.yml/runs?per_page=100&created=>=$SINCE" --jq '.workflow_runs' 2>/dev/null || echo '[]')
+          deploys() { # branch label
+            local ok fail
+            ok=$(echo "$RUNS" | jq --arg b "$1" '[.[]|select(.head_branch==$b and .conclusion=="success")]|length')
+            fail=$(echo "$RUNS" | jq --arg b "$1" '[.[]|select(.head_branch==$b and .conclusion=="failure")]|length')
+            if [ "$fail" -gt 0 ]; then echo "🔴 $2 성공 ${ok}회 / 실패 ${fail}회"
+            elif [ "$ok" -gt 0 ]; then echo "🟢 $2 성공 ${ok}회"
+            else echo "⚪ $2 배포 없음"; fi
+          }
+          DEPLOY=$(printf '%s\n%s' "$(deploys main prod)" "$(deploys develop dev)")
+          DEPLOY_FAILS=$(echo "$RUNS" | jq '[.[]|select(.conclusion=="failure")]|length')
+
+          # 4) 저장소 현황
+          OPEN_ISSUES=$(gh api "search/issues?q=repo:$REPO+is:issue+is:open&per_page=1" --jq '.total_count' 2>/dev/null || echo "-")
+          OPEN_PRS=$(gh api "search/issues?q=repo:$REPO+is:pr+is:open&per_page=1" --jq '.total_count' 2>/dev/null || echo "-")
+          LATEST=$(gh api "repos/$REPO/releases/latest" --jq '.tag_name' 2>/dev/null || echo "-")
+
+          # 전체 상태 판정
+          if [ "$PROD_CODE" != "200" ]; then TITLE="🚨 요기있수 일일 리포트 — prod 이상"; COLOR=15158332
+          elif [ "$DEV_CODE" != "200" ] || [ "$DEPLOY_FAILS" -gt 0 ] || { [ "$CERT_DAYS" -ge 0 ] && [ "$CERT_DAYS" -lt 14 ]; }; then TITLE="⚠️ 요기있수 일일 리포트 — 확인 필요"; COLOR=15844367
+          else TITLE="✅ 요기있수 일일 리포트 — 정상"; COLOR=3066993; fi
+          TODAY=$(TZ=Asia/Seoul date '+%Y-%m-%d (%a) %H:%M KST')
+
+          PAYLOAD=$(jq -n \
+            --arg title "$TITLE" --arg today "$TODAY" --arg server "$SERVER" --arg cert "$CERT" \
+            --arg deploy "$DEPLOY" --arg members "$MEMBERS" --arg issues "$OPEN_ISSUES" --arg prs "$OPEN_PRS" \
+            --arg latest "$LATEST" --arg url "$RUN_URL" --argjson color "$COLOR" \
+            '{embeds: [{title: $title, description: $today, url: $url, color: $color,
+               fields: [{name: "서버 응답", value: $server, inline: false},
+                        {name: "최근 24시간 배포", value: $deploy, inline: false},
+                        {name: "인증서 (yogiitsu.app)", value: $cert, inline: true},
+                        {name: "가입 회원", value: ($members + "명"), inline: true},
+                        {name: "운영 버전", value: $latest, inline: true},
+                        {name: "열린 이슈 / PR", value: ($issues + " / " + $prs), inline: true}]}],
+              allowed_mentions: {parse: []}}')
+          echo "$PAYLOAD" | jq -c '.embeds[0] | {title, fields: [.fields[] | {name, value}]}'
+
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL is not set. Skipping notification."
+            exit 0
+          fi
+          curl -sS -o /dev/null -w "discord: %{http_code}\n" -H "Content-Type: application/json" \
+            -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL" || echo "Discord notification failed (ignored)"
