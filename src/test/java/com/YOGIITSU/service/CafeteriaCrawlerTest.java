@@ -1,0 +1,287 @@
+package com.YOGIITSU.service;
+
+import com.YOGIITSU.service.CafeteriaCrawler.ParsedRow;
+import org.jsoup.Connection;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * 학식 크롤러의 표 파싱 검증.
+ * 실제 사이트에 접속하지 않는다: Jsoup.connect()를 가짜 연결로 바꿔 src/test/resources/cafeteria 의
+ * 샘플 HTML을 돌려준다. 샘플은 크롤러가 읽는 구조(셀렉터, 열 배치)를 따라 만든 것이다.
+ */
+class CafeteriaCrawlerTest {
+
+	private static final String URL_ACE = "https://www.suwon.ac.kr/index.html?menuno=762";
+	private static final String URL_ARTS = "https://www.suwon.ac.kr/index.html?menuno=1793";
+	private static final LocalDate MONDAY = LocalDate.of(2026, 12, 28);
+
+	private final CafeteriaCrawler crawler = new CafeteriaCrawler();
+
+	private Document acePage;
+	private Document artsPage;
+	private Document noTablePage;
+
+	@BeforeEach
+	void loadSamples() throws IOException {
+		acePage = load("cafeteria/suwon-menuno-762.html");
+		artsPage = load("cafeteria/suwon-menuno-1793.html");
+		noTablePage = load("cafeteria/no-menu-table.html");
+	}
+
+	@AfterEach
+	void clearInterruptFlag() {
+		Thread.interrupted();
+	}
+
+	private Document load(String resource) throws IOException {
+		try (InputStream in = getClass().getClassLoader().getResourceAsStream(resource)) {
+			assertThat(in).as("테스트 리소스 %s", resource).isNotNull();
+			return Jsoup.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+		}
+	}
+
+	private Connection returning(Document page) throws IOException {
+		Connection connection = mock(Connection.class, RETURNS_SELF);
+		when(connection.get()).thenReturn(page);
+		return connection;
+	}
+
+	/** 두 URL의 연결을 가짜로 바꾼 상태에서 한 주치를 수집한다. */
+	private List<ParsedRow> crawl(Connection ace, Connection arts) {
+		try (MockedStatic<Jsoup> jsoup = mockStatic(Jsoup.class)) {
+			jsoup.when(() -> Jsoup.parse(anyString())).thenCallRealMethod();
+			jsoup.when(() -> Jsoup.connect(URL_ACE)).thenReturn(ace);
+			jsoup.when(() -> Jsoup.connect(URL_ARTS)).thenReturn(arts);
+			return crawler.fetchAll(MONDAY);
+		}
+	}
+
+	private List<ParsedRow> crawlSamples() throws IOException {
+		return crawl(returning(acePage), returning(artsPage));
+	}
+
+	private static List<ParsedRow> of(List<ParsedRow> rows, String building, String place) {
+		return rows.stream()
+			.filter(r -> r.building().equals(building) && r.placeName().equals(place))
+			.toList();
+	}
+
+	@Test
+	@DisplayName("학생식당_표에서_식사구분_코너_요일별_메뉴를_읽음")
+	void parsesStudentCafeteriaTable() throws IOException {
+		List<ParsedRow> rows = of(crawlSamples(), "ACE교육관", "학생식당");
+
+		assertThat(rows)
+			.extracting(ParsedRow::mealType, ParsedRow::corner, ParsedRow::mealDate)
+			.containsExactly(
+				tuple("중식", "Little Kitchen", MONDAY),
+				tuple("중식", "Little Kitchen", MONDAY.plusDays(1)),
+				tuple("중식", "CLOSED", MONDAY.plusDays(3)),
+				tuple("중식", "Little Kitchen", MONDAY.plusDays(4)),
+				tuple("중식", "Noodle", MONDAY),
+				tuple("중식", "Noodle", MONDAY.plusDays(1)),
+				tuple("중식", "Noodle", MONDAY.plusDays(2)),
+				tuple("중식", "Noodle", MONDAY.plusDays(4)),
+				tuple("석식", "Little Kitchen", MONDAY)
+			);
+	}
+
+	@Test
+	@DisplayName("메뉴_칸의_br과_p_태그는_제거되고_음식_이름만_남음")
+	void stripsHtmlFromMenuCells() throws IOException {
+		List<ParsedRow> rows = of(crawlSamples(), "ACE교육관", "학생식당");
+
+		ParsedRow monday = rows.get(0);
+		assertThat(monday.itemsText()).contains("제육덮밥", "미소국", "배추김치").doesNotContain("<", ">");
+
+		ParsedRow tuesday = rows.get(1);
+		assertThat(tuesday.itemsText()).contains("돈까스", "크림스프").doesNotContain("<", ">");
+	}
+
+	@Test
+	@DisplayName("rowspan으로_구분_칸이_빠진_행은_직전_식사구분을_이어받음")
+	void rowspanRowInheritsMealType() throws IOException {
+		List<ParsedRow> noodle = of(crawlSamples(), "ACE교육관", "학생식당").stream()
+			.filter(r -> "Noodle".equals(r.corner()))
+			.toList();
+
+		assertThat(noodle).hasSize(4).allMatch(r -> r.mealType().equals("중식"));
+		assertThat(noodle).extracting(ParsedRow::itemsText)
+			.containsExactly("잔치국수", "짜장면", "우동", "쌀국수");
+	}
+
+	@Test
+	@DisplayName("빈_칸과_공백만_있는_칸은_건너뛰고_요일은_밀리지_않음")
+	void skipsBlankCellsWithoutShiftingDays() throws IOException {
+		List<ParsedRow> rows = of(crawlSamples(), "ACE교육관", "학생식당");
+
+		// Little Kitchen 수요일(빈 칸), Noodle 목요일(공백)은 행이 만들어지지 않는다
+		assertThat(rows).noneMatch(r ->
+			"Little Kitchen".equals(r.corner()) && r.mealDate().equals(MONDAY.plusDays(2)));
+		assertThat(rows).noneMatch(r ->
+			"Noodle".equals(r.corner()) && r.mealDate().equals(MONDAY.plusDays(3)));
+		// 빈 칸 뒤의 금요일 메뉴는 금요일 날짜로 들어간다
+		assertThat(rows).anyMatch(r -> r.itemsText().equals("비빔밥")
+			&& r.mealDate().equals(MONDAY.plusDays(4)));
+		assertThat(rows).anyMatch(r -> r.itemsText().equals("쌀국수")
+			&& r.mealDate().equals(MONDAY.plusDays(4)));
+	}
+
+	@Test
+	@DisplayName("요일_칸에_영문_배너만_있으면_코너로_저장하고_메뉴_본문은_비움")
+	void englishBannerInDayCellBecomesCornerOnlyRow() throws IOException {
+		List<ParsedRow> banners = of(crawlSamples(), "ACE교육관", "학생식당").stream()
+			.filter(r -> r.itemsText().isEmpty())
+			.toList();
+
+		assertThat(banners).hasSize(1);
+		assertThat(banners.get(0).corner()).isEqualTo("CLOSED");
+		assertThat(banners.get(0).mealDate()).isEqualTo(MONDAY.plusDays(3));
+	}
+
+	@Test
+	@DisplayName("표_아래_안내_문구처럼_요일_칸_수가_모자란_행은_무시")
+	void ignoresRowsWithTooFewCells() throws IOException {
+		assertThat(crawlSamples()).noneMatch(r -> r.itemsText().contains("변경될 수 있습니다"));
+	}
+
+	@Test
+	@DisplayName("thead가_없는_교직원식당_표는_구분_다음_다섯_칸을_월_금으로_읽음")
+	void tableWithoutTheadFallsBackToMondayToFriday() throws IOException {
+		List<ParsedRow> rows = of(crawlSamples(), "ACE교육관", "교직원식당");
+
+		assertThat(rows)
+			.extracting(ParsedRow::mealType, ParsedRow::corner, ParsedRow::mealDate)
+			.containsExactly(
+				tuple("중식", null, MONDAY),
+				tuple("중식", null, MONDAY.plusDays(1)),
+				tuple("중식", null, MONDAY.plusDays(2)),
+				tuple("중식", null, MONDAY.plusDays(3)),
+				tuple("중식", null, MONDAY.plusDays(4))
+			);
+		assertThat(rows.get(2).itemsText()).isEqualTo("카레라이스");
+		assertThat(rows.get(0).itemsText()).contains("백미밥", "된장국");
+	}
+
+	@Test
+	@DisplayName("thead가_두_줄이면_마지막_줄의_요일_헤더를_사용하고_선택식_공통찬_표시는_본문에_남김")
+	void usesLastHeaderRowAndKeepsChoiceCommonTags() throws IOException {
+		List<ParsedRow> rows = of(crawlSamples(), "문화예술융합대학", "학생식당");
+
+		assertThat(rows).extracting(ParsedRow::mealDate)
+			.containsExactly(MONDAY, MONDAY.plusDays(2));
+		assertThat(rows).allMatch(r -> r.mealType().equals("중식") && r.corner() == null);
+		assertThat(rows.get(0).itemsText())
+			.contains("(선택식)", "돈까스", "(공통찬)", "쌀밥", "김치");
+		assertThat(rows.get(0).itemsText().indexOf("(선택식)"))
+			.isLessThan(rows.get(0).itemsText().indexOf("(공통찬)"));
+		assertThat(rows.get(1).itemsText()).contains("치킨마요덮밥", "우동국물");
+	}
+
+	@Test
+	@DisplayName("모든_행에_수집_주차와_본문_해시가_들어감")
+	void everyRowHasVersionWeekAndHash() throws IOException {
+		List<ParsedRow> rows = crawlSamples();
+
+		assertThat(rows).hasSize(9 + 5 + 2);
+		assertThat(rows).allMatch(r -> r.versionWeek().equals(MONDAY));
+		assertThat(rows).allMatch(r -> r.hashBody().matches("[0-9a-f]{40}"));
+
+		// 본문이 다르면 해시도 다르다
+		ParsedRow noodleMonday = rows.stream().filter(r -> r.itemsText().equals("잔치국수")).findFirst().orElseThrow();
+		ParsedRow noodleTuesday = rows.stream().filter(r -> r.itemsText().equals("짜장면")).findFirst().orElseThrow();
+		assertThat(noodleMonday.hashBody()).isNotEqualTo(noodleTuesday.hashBody());
+	}
+
+	@Test
+	@DisplayName("같은_페이지를_다시_수집하면_같은_해시가_나옴")
+	void hashIsStableAcrossRuns() throws IOException {
+		List<String> first = crawlSamples().stream().map(ParsedRow::hashBody).toList();
+		List<String> second = crawlSamples().stream().map(ParsedRow::hashBody).toList();
+
+		assertThat(second).isEqualTo(first);
+	}
+
+	@Test
+	@DisplayName("식단_표가_없는_페이지는_그_장소만_0건이고_다른_장소는_수집")
+	void pageWithoutTableYieldsNoRowsForThatPlaceOnly() throws IOException {
+		List<ParsedRow> rows = crawl(returning(acePage), returning(noTablePage));
+
+		assertThat(of(rows, "문화예술융합대학", "학생식당")).isEmpty();
+		assertThat(of(rows, "ACE교육관", "학생식당")).hasSize(9);
+		assertThat(of(rows, "ACE교육관", "교직원식당")).hasSize(5);
+	}
+
+	@Test
+	@DisplayName("접속이_한_번_실패해도_재시도해서_수집")
+	void retriesAfterTransientFailure() throws IOException {
+		Connection flaky = mock(Connection.class, RETURNS_SELF);
+		when(flaky.get())
+			.thenThrow(new IOException("timeout"))
+			.thenReturn(artsPage);
+
+		List<ParsedRow> rows = crawl(returning(acePage), flaky);
+
+		assertThat(of(rows, "문화예술융합대학", "학생식당")).hasSize(2);
+		verify(flaky, times(2)).get();
+	}
+
+	@Test
+	@DisplayName("세_번_모두_실패한_장소는_건너뛰고_나머지_장소는_수집")
+	void givesUpAfterThreeFailuresButKeepsOtherPlaces() throws IOException {
+		Connection down = mock(Connection.class, RETURNS_SELF);
+		when(down.get()).thenThrow(new IOException("connection refused"));
+
+		List<ParsedRow> rows = crawl(returning(acePage), down);
+
+		assertThat(of(rows, "문화예술융합대학", "학생식당")).isEmpty();
+		assertThat(rows).hasSize(9 + 5);
+		verify(down, times(3)).get();
+	}
+
+	@Test
+	@DisplayName("재시도_대기_중_인터럽트되면_그_장소의_재시도를_멈춤")
+	void stopsRetryingWhenInterrupted() throws IOException {
+		Connection down = mock(Connection.class, RETURNS_SELF);
+		when(down.get()).thenAnswer(inv -> {
+			Thread.currentThread().interrupt(); // 재시도 대기(sleep)가 즉시 깨어나도록
+			throw new IOException("connection refused");
+		});
+
+		List<ParsedRow> rows = crawl(returning(acePage), down);
+
+		assertThat(rows).hasSize(9 + 5);
+		verify(down, times(1)).get();
+		assertThat(Thread.currentThread().isInterrupted()).isTrue();
+	}
+
+	@Test
+	@DisplayName("어느_요일이든_그_주의_월요일을_반환")
+	void mondayOf_returnsMondayOfSameWeek() {
+		assertThat(CafeteriaCrawler.mondayOf(LocalDate.of(2026, 12, 28))).isEqualTo(MONDAY); // 월
+		assertThat(CafeteriaCrawler.mondayOf(LocalDate.of(2026, 12, 30))).isEqualTo(MONDAY); // 수
+		assertThat(CafeteriaCrawler.mondayOf(LocalDate.of(2027, 1, 3))).isEqualTo(MONDAY);   // 일
+	}
+}
