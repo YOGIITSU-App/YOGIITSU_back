@@ -100,6 +100,20 @@ class ChatbotServiceTest {
 	}
 
 	@Test
+	@DisplayName("건물_정보가_없는_학과도_건물_버튼_없이_안내")
+	void departmentWithoutBuilding() {
+		when(departmentRepository.findByIdWithBuilding(1L)).thenReturn(java.util.Optional.of(
+			Department.builder().id(1L).collegeId(1L).collegeName("인성교양대학")
+				.departmentName("인성교양대학").location("본관 1층").phone("031-000-0000").build()));
+
+		ChatbotNodeResponseDto node = serviceAt("2026-06-03T10:00:00").getNode("dept:1");
+
+		assertThat(node.message()).contains("인성교양대학", "위치: 본관 1층");
+		assertThat(node.actions()).extracting(a -> a.type()).containsExactly(ActionType.CALL);
+		assertThat(node.parentId()).isEqualTo("college:1");
+	}
+
+	@Test
 	@DisplayName("앱_이용_안내는_고정_답변과_화면_이동_버튼")
 	void guide() {
 		ChatbotService service = serviceAt("2026-06-03T10:00:00");

@@ -329,7 +329,10 @@ public class ChatbotService {
 		appendLine(sb, "🕘 업무시간", d.getOfficeHours());
 
 		List<Action> actions = new ArrayList<>();
-		actions.add(Action.openBuilding(d.getBuilding().getId()));
+		// 건물 정보가 없는 학과(데이터 불일치)는 건물 상세 버튼 없이 안내한다.
+		if (d.getBuilding() != null) {
+			actions.add(Action.openBuilding(d.getBuilding().getId()));
+		}
 		if (hasText(d.getPhone())) {
 			actions.add(Action.call(d.getPhone().trim()));
 		}
@@ -390,7 +393,7 @@ public class ChatbotService {
 		if (content.length() > NOTICE_PREVIEW_LENGTH) {
 			content = content.substring(0, NOTICE_PREVIEW_LENGTH) + "…";
 		}
-		String message = "📢 " + n.getNoticeTitle() + "\n" + n.getNoticeAt().format(NOTICE_DATE_FORMAT)
+		String message = n.getNoticeTitle() + "\n" + n.getNoticeAt().format(NOTICE_DATE_FORMAT)
 			+ "\n\n" + content;
 		return node(nodeId, "notice", message,
 			List.of(new Option("notice", "다른 공지 보기")),
