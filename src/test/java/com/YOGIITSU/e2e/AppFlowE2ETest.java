@@ -315,7 +315,7 @@ class AppFlowE2ETest {
 	}
 
 	@Test
-	@DisplayName("인증코드_발송_1분_1회_제한")
+	@DisplayName("인증코드_발송_재전송_간격_제한")
 	void sendCodeRateLimit() throws Exception {
 		String email = "rl" + suffix + "@gmail.com";
 		attemptLimiter.reset("send:" + email);
@@ -443,12 +443,12 @@ class AppFlowE2ETest {
 	}
 
 	@Test
-	@DisplayName("로그인_5회_실패시_잠금")
+	@DisplayName("로그인_10회_실패시_잠금")
 	void loginLock() throws Exception {
 		String memberId = "ll" + suffix;
 		signUp(memberId, memberId + "@gmail.com");
 
-		for (int i = 1; i <= 5; i++) {
+		for (int i = 1; i <= 10; i++) {
 			assertThat(login(memberId, "Wrong123!").getResponse().getStatus()).as("attempt %d", i).isEqualTo(401);
 		}
 		// 잠금 중에는 올바른 비밀번호도 거부

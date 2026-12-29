@@ -62,12 +62,14 @@ public class MemberService {
 	private final FcmTokenRepository fcmTokenRepository;
 	private final NoticeRepository noticeRepository;
 
-	// 로그인 실패 제한: 같은 아이디로 15분 내 5회 실패 시 잠금
+	// 로그인 실패 제한: 같은 아이디로 15분 내 10회 실패 시 잠금
+	// 앱이 잠금 안내(429)를 표시하기 전까지 정상 사용자가 잠기는 일을 줄이기 위해 횟수를 완화했다. (#307)
+	// 앱 업데이트(프론트 #45)가 배포되면 5회로 되돌린다.
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 	// 비밀번호 변경 전 본인 확인에 사용하는 이메일 인증 용도 (앱은 EMAIL_CHANGE_OLD 사용)
 	private static final java.util.Set<EmailPurpose> PASSWORD_CHANGE_PURPOSES =
 		java.util.Set.of(EmailPurpose.EMAIL_CHANGE_OLD, EmailPurpose.PASSWORD_CHANGE);
-	private static final int LOGIN_MAX_FAILURES = 5;
+	private static final int LOGIN_MAX_FAILURES = 10;
 	private static final Duration LOGIN_FAILURE_WINDOW = Duration.ofMinutes(15);
 	private final Logger logger = LoggerFactory.getLogger(MemberService.class);
 

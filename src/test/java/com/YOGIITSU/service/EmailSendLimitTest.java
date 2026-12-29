@@ -22,7 +22,7 @@ class EmailSendLimitTest {
 	private EmailService emailService;
 
 	@Test
-	@DisplayName("같은_이메일_1분내_재요청_거부")
+	@DisplayName("같은_이메일_재전송_간격내_재요청_거부")
 	void sameEmailWithinCooldown() {
 		assertDoesNotThrow(() -> emailService.checkSendLimit("a@gmail.com"));
 		assertThrows(TooManyRequestsException.class, () -> emailService.checkSendLimit("A@gmail.com "));
