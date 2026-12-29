@@ -27,6 +27,16 @@ class GlobalExceptionHandlerTest {
 			return "ok";
 		}
 
+		@GetMapping("/header")
+		public String header(@org.springframework.web.bind.annotation.RequestHeader("X-Required") String value) {
+			return value;
+		}
+
+		@GetMapping("/param")
+		public String param(@org.springframework.web.bind.annotation.RequestParam("q") String q) {
+			return q;
+		}
+
 		@GetMapping("/duplicate")
 		public String duplicate() {
 			throw new org.springframework.dao.DataIntegrityViolationException(
@@ -70,5 +80,29 @@ class GlobalExceptionHandlerTest {
 			.andExpect(header().string("Allow", "GET"))
 			.andExpect(jsonPath("$.code").value("VALIDATION_009"))
 			.andExpect(jsonPath("$.status").value(405));
+	}
+
+	@Test
+	@DisplayName("필수_요청_헤더_누락시_400_응답")
+	void missingRequestHeader_returns400() throws Exception {
+		mockMvc.perform(get("/header"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.status").value(400))
+			.andExpect(jsonPath("$.detail").value("필수 요청 값이 누락되었습니다."));
+	}
+
+	@Test
+	@DisplayName("필수_요청_헤더가_있으면_정상_응답")
+	void requestHeaderPresent_returns200() throws Exception {
+		mockMvc.perform(get("/header").header("X-Required", "v"))
+			.andExpect(status().isOk());
+	}
+
+	@Test
+	@DisplayName("필수_요청_파라미터_누락시_기존과_같이_400_응답")
+	void missingRequestParam_returns400() throws Exception {
+		mockMvc.perform(get("/param"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.detail").value("요청 파라미터가 올바르지 않습니다."));
 	}
 }

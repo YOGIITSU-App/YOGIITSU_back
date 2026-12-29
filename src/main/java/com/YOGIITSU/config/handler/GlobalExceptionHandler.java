@@ -36,6 +36,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -245,6 +246,17 @@ public class GlobalExceptionHandler {
         log.warn("Request parameter exception occurred: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(ErrorResponse.of(ErrorCode.INVALID_ARGUMENT, "요청 파라미터가 올바르지 않습니다."));
+    }
+
+    /**
+     * 필수 요청 값 누락 처리 (요청 헤더, 쿠키, 경로 변수 등)
+     * 처리하지 않으면 서버 오류(500)로 응답되므로 잘못된 요청(400)으로 응답한다.
+     */
+    @ExceptionHandler(ServletRequestBindingException.class)
+    public ResponseEntity<ErrorResponse> handleServletRequestBindingException(ServletRequestBindingException e) {
+        log.warn("Request binding exception occurred: {}", e.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ErrorResponse.of(ErrorCode.INVALID_ARGUMENT, "필수 요청 값이 누락되었습니다."));
     }
 
     /**
