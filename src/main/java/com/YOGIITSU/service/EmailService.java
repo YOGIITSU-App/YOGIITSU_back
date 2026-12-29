@@ -56,8 +56,10 @@ public class EmailService {
 	private final JwtTokenProvider jwtTokenProvider;
 	private final AttemptLimiter attemptLimiter;
 
-	// 인증 코드 발송 제한: 같은 이메일로 1분에 1회, 1시간에 10회
-	private static final Duration SEND_COOLDOWN = Duration.ofMinutes(1);
+	// 인증 코드 발송 제한: 같은 이메일로 15초에 1회, 1시간에 10회
+	// 앱이 429 안내를 표시하기 전까지 정상적인 재전송이 막히지 않도록 간격을 완화했다. (#307)
+	// 앱 업데이트(프론트 #45)가 배포되면 1분으로 되돌린다.
+	private static final Duration SEND_COOLDOWN = Duration.ofSeconds(15);
 	private static final int SEND_MAX_PER_HOUR = 10;
 	// 인증 코드 발송 전체 한도 (수신 주소와 무관): 주소를 바꿔가며 대량 발송하는 것과 메일 발송 한도 소진을 방지
 	public static final String SEND_GLOBAL_KEY = "send-global";
