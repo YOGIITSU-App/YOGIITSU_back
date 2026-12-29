@@ -10,7 +10,7 @@
 <p align="center">📱 수원대학교 전용 스마트캠퍼스 애플리케이션 </p>
 <p align="center">
   수원대학교 학우들의 캠퍼스 생활을 더 편리하게 하기 위해 개발된 통합 플랫폼입니다.<br/>
-  지도, 학식, 셔틀버스, 지름길, AI 챗봇 등 교내 생활 필수 기능을 한 곳에서 제공합니다.
+  지도, 학식, 셔틀버스, 지름길, 공지사항 등 교내 생활 필수 기능을 한 곳에서 제공합니다.
 </p>
 
 <p align="center">
@@ -95,11 +95,6 @@
 - 📢 **공지사항**
   - 관리자 전용 공지 등록/수정/삭제
 
-- 🤖 **AI 챗봇**
-  - RAG 기반 자유 질의응답
-  - 학내 시설·공지 실시간 조회
-  - 선택형 챗봇 제공
-
 - 👤 **회원 관리**
   - 자체 회원가입 (이메일 인증 기반)
   - 소셜 로그인 (구글, 카카오, 애플)
@@ -127,11 +122,16 @@
 
 ###  🖥️ Backend
 
-- **언어 및 프레임워크:** Java 21, Spring Boot (3.3.1)
-- **보안:** Spring Security, JWT
+- **언어 및 프레임워크:** Java 21, Spring Boot (3.5.16)
+- **보안:** Spring Security, JWT (액세스/리프레시 토큰), 메서드 보안(`@PreAuthorize`), 요청 횟수 제한
 - **데이터베이스 및 ORM:** MySQL, JPA
+- **캐시:** Caffeine (변경이 드문 조회 데이터)
+- **스케줄링:** Spring Scheduler + ShedLock (학식 크롤링, 만료 데이터 정리)
+- **푸시 알림:** Firebase Cloud Messaging
 - **빌드 도구:** Gradle
-- **문서화:** Swagger, Notion
+- **테스트:** JUnit 5, Mockito, E2E 테스트(H2 인메모리 DB), JaCoCo 커버리지
+- **운영:** Spring Boot Actuator 헬스체크, Discord 장애 알림
+- **문서화:** Swagger(개발 서버), Notion
 - **API:** TMap API, Kakao Map API
 
 
@@ -149,14 +149,14 @@
 - **웹 서버:** Nginx
 - **도메인 관리:** Route 53
 - **SSL/TLS:** Certbot
-- **CI/CD:** GitHub Actions
+- **CI/CD:** GitHub Actions (PR 테스트·커버리지 리포트, 배포 전 테스트, 배포 후 헬스체크, 실패 시 Discord 알림)
 - **버전 관리:** Git, GitHub
 
 ## 📖 사용법 (Usage)
 - 앱 설치 후 회원가입
 - 지도에서 원하는 건물/편의시설 검색
 - 오늘 학식 메뉴와 셔틀버스 시간 확인
-- 공지사항과 AI 챗봇으로 필요한 정보 탐색
+- 공지사항으로 필요한 정보 확인
 
 ---
 
