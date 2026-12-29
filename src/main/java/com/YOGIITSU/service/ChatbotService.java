@@ -36,6 +36,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -56,6 +58,7 @@ public class ChatbotService {
 		DateTimeFormatter.ofPattern("M월 d일(E)", Locale.KOREAN);
 	private static final DateTimeFormatter NOTICE_DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy.MM.dd");
 	private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+	private static final Pattern PHONE_PATTERN = Pattern.compile("0\\d{1,2}-\\d{3,4}-\\d{4}");
 	private static final Option HOME = new Option(ROOT, "처음으로");
 
 	/** 앱 이용 안내 (고정 답변). 순서대로 선택지에 표시된다. */
@@ -233,8 +236,9 @@ public class ChatbotService {
 			Long id = f.getBuilding().getId();
 			buildingNames.putIfAbsent(id, f.getBuilding().getName());
 			Set<String> set = floors.computeIfAbsent(id, k -> new LinkedHashSet<>());
-			if (hasText(f.getFloor())) {
-				set.add(f.getFloor().trim());
+			String floor = normalizeFloor(f.getFloor());
+			if (floor != null) {
+				set.add(floor);
 			}
 		}
 		StringBuilder sb = new StringBuilder(type.getDescription())
@@ -263,8 +267,9 @@ public class ChatbotService {
 			sb.append("\n\n편의시설");
 			for (BuildingFacility f : facilities) {
 				sb.append("\n• ").append(f.getName());
-				if (hasText(f.getFloor())) {
-					sb.append(" (").append(f.getFloor().trim()).append(')');
+				String floor = normalizeFloor(f.getFloor());
+				if (floor != null) {
+					sb.append(" (").append(floor).append(')');
 				}
 			}
 		}
@@ -324,7 +329,9 @@ public class ChatbotService {
 		String parent = "college:" + (d.getCollegeId() == null ? 0 : d.getCollegeId());
 		StringBuilder sb = new StringBuilder(d.getDepartmentName()).append('\n');
 		appendLine(sb, "📍 위치", d.getLocation());
-		appendLine(sb, "📞 전화", d.getPhone());
+		String dialNumber = firstPhoneNumber(d.getPhone());
+		// 전화번호 칸에 이메일만 들어 있는 사무실은 연락처로 표시한다.
+		appendLine(sb, dialNumber != null || !hasText(d.getPhone()) ? "📞 전화" : "✉️ 연락처", d.getPhone());
 		appendLine(sb, "📠 FAX", d.getFax());
 		appendLine(sb, "🕘 업무시간", d.getOfficeHours());
 
@@ -333,8 +340,8 @@ public class ChatbotService {
 		if (d.getBuilding() != null) {
 			actions.add(Action.openBuilding(d.getBuilding().getId()));
 		}
-		if (hasText(d.getPhone())) {
-			actions.add(Action.call(d.getPhone().trim()));
+		if (dialNumber != null) {
+			actions.add(Action.call(dialNumber));
 		}
 		return node(nodeId, parent, sb.toString().trim(),
 			List.of(new Option(parent, "다른 학과 보기")), actions);
@@ -450,6 +457,31 @@ public class ChatbotService {
 		} catch (IllegalArgumentException e) {
 			throw new InvalidArgumentException("알 수 없는 챗봇 메뉴입니다.");
 		}
+	}
+
+	/** 층 값이 비었거나 "NULL", "-", "미상"처럼 의미 없는 값이면 null을 돌려준다. */
+	static String normalizeFloor(String floor) {
+		if (!hasText(floor)) {
+			return null;
+		}
+		String f = floor.trim();
+		if ("NULL".equalsIgnoreCase(f) || "-".equals(f) || "미상".equals(f)) {
+			return null;
+		}
+		return f;
+	}
+
+	/**
+	 * 전화 걸기에 쓸 수 있는 첫 번째 전화번호를 찾는다.
+	 * "031-220-2213~5", "031-220-2222, 2211"처럼 여러 번호가 적힌 값에서는 첫 번호만 쓰고,
+	 * 이메일처럼 전화번호가 없는 값이면 null을 돌려준다.
+	 */
+	static String firstPhoneNumber(String value) {
+		if (!hasText(value)) {
+			return null;
+		}
+		Matcher m = PHONE_PATTERN.matcher(value);
+		return m.find() ? m.group() : null;
 	}
 
 	private static void appendLine(StringBuilder sb, String label, String value) {
