@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>식단표 (테스트용 샘플 - ACE교육관)</title>
+</head>
+<body>
+<!--
+  CafeteriaCrawler가 읽는 구조만 흉내 낸 테스트용 샘플이다. 실제 사이트에서 받아 온 파일이 아니다.
+  - 학생식당: div#contents_table2 table (구분/코너 열 + 월~금, 구분 칸 rowspan)
+  - 교직원식당: div#teMn table (thead 없음)
+-->
+<div id="contents_table2">
+  <table>
+    <thead>
+    <tr>
+      <th>구분</th>
+      <th>코너</th>
+      <th>월</th>
+      <th>화</th>
+      <th>수</th>
+      <th>목</th>
+      <th>금</th>
+    </tr>
+    </thead>
+    <tbody>
+    <tr>
+      <td rowspan="2">중식</td>
+      <td>Little Kitchen</td>
+      <td>제육덮밥<br>미소국<br/>배추김치</td>
+      <td><p>돈까스</p><p>크림스프</p></td>
+      <td></td>
+      <td>CLOSED</td>
+      <td>비빔밥</td>
+    </tr>
+    <tr>
+      <td>Noodle</td>
+      <td>잔치국수</td>
+      <td>짜장면</td>
+      <td>우동</td>
+      <td>   </td>
+      <td>쌀국수</td>
+    </tr>
+    <tr>
+      <td>석식</td>
+      <td>Little Kitchen</td>
+      <td>김치찌개</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td colspan="7">식단은 사정에 따라 변경될 수 있습니다.</td>
+    </tr>
+    </tbody>
+  </table>
+</div>
+
+<div id="teMn">
+  <table>
+    <tbody>
+    <tr>
+      <th>구분</th>
+      <th>월</th>
+      <th>화</th>
+      <th>수</th>
+      <th>목</th>
+      <th>금</th>
+    </tr>
+    <tr>
+      <td>중식</td>
+      <td>백미밥<br>된장국</td>
+      <td>잡곡밥<br>미역국</td>
+      <td>카레라이스</td>
+      <td>보리밥<br>북엇국</td>
+      <td>볶음밥<br>계란국</td>
+    </tr>
+    </tbody>
+  </table>
+</div>
+</body>
+</html>
