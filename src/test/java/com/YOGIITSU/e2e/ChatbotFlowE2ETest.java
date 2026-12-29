@@ -120,6 +120,7 @@ class ChatbotFlowE2ETest {
 		buildingFacilityRepository.save(facility(humanities, "편의점(CU)", "1F", FacilityDetailType.CONVENIENCE_STORE));
 		buildingFacilityRepository.save(facility(library, "프린터기", "1F", FacilityDetailType.PRINTER));
 		buildingFacilityRepository.save(facility(library, "프린터기", "2F", FacilityDetailType.PRINTER));
+		buildingFacilityRepository.save(facility(library, "엘리베이터", "NULL", FacilityDetailType.ELEVATOR));
 
 		koreanDeptId = departmentRepository.save(Department.builder()
 			.building(humanities).collegeId(2L).collegeName("인문사회융합대학")
@@ -214,6 +215,12 @@ class ChatbotFlowE2ETest {
 		assertThat(printers.get("message").asText())
 			.contains("프린터기가 있는 곳 (2곳)", "• 인문사회융합대학 1F", "• 중앙도서관 1F, 2F");
 		assertThat(options(printers)).containsKeys("building:" + humanitiesId, "building:" + libraryId, "facility");
+
+		// 층 값이 "NULL" 문자열로 저장된 시설은 층을 표시하지 않는다.
+		assertThat(node("facility:ELEVATOR").get("message").asText())
+			.contains("• 중앙도서관").doesNotContain("NULL");
+		assertThat(node("building:" + libraryId).get("message").asText())
+			.contains("• 엘리베이터").doesNotContain("NULL");
 
 		JsonNode building = node("building:" + humanitiesId);
 		assertThat(building.get("message").asText()).contains("편의점(CU) (1F)", "학과·사무실 1곳");

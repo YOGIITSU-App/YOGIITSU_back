@@ -142,6 +142,40 @@ class ChatbotServiceTest {
 	}
 
 	@Test
+	@DisplayName("의미없는_층_값은_표시하지_않음")
+	void normalizeFloor() {
+		assertThat(ChatbotService.normalizeFloor(" 1F ")).isEqualTo("1F");
+		for (String v : new String[] {null, "", " ", "NULL", "null", "-", "미상"}) {
+			assertThat(ChatbotService.normalizeFloor(v)).as(String.valueOf(v)).isNull();
+		}
+	}
+
+	@Test
+	@DisplayName("전화_걸기에는_첫_번째_전화번호만_사용")
+	void firstPhoneNumber() {
+		assertThat(ChatbotService.firstPhoneNumber("031-220-2502")).isEqualTo("031-220-2502");
+		assertThat(ChatbotService.firstPhoneNumber("031-220-2213~5")).isEqualTo("031-220-2213");
+		assertThat(ChatbotService.firstPhoneNumber("031-220-2352~4, 229-8423")).isEqualTo("031-220-2352");
+		assertThat(ChatbotService.firstPhoneNumber("031-220-2540(한국화), 031-220-2541(서양화)"))
+			.isEqualTo("031-220-2540");
+		assertThat(ChatbotService.firstPhoneNumber("lib@suwon.ac.kr")).isNull();
+		assertThat(ChatbotService.firstPhoneNumber(null)).isNull();
+	}
+
+	@Test
+	@DisplayName("전화번호_칸에_이메일만_있으면_전화_버튼_없이_연락처로_표시")
+	void departmentWithEmailInPhone() {
+		when(departmentRepository.findByIdWithBuilding(64L)).thenReturn(java.util.Optional.of(
+			Department.builder().id(64L).collegeId(9L).collegeName("중앙도서관")
+				.departmentName("학술정보팀").location("중앙도서관 2층").phone("lib@suwon.ac.kr").build()));
+
+		ChatbotNodeResponseDto node = serviceAt("2026-06-03T10:00:00").getNode("dept:64");
+
+		assertThat(node.message()).contains("✉️ 연락처: lib@suwon.ac.kr").doesNotContain("📞");
+		assertThat(node.actions()).isEmpty();
+	}
+
+	@Test
 	@DisplayName("받침에_따라_조사_선택")
 	void subjectParticle() {
 		assertThat(ChatbotService.subjectParticle("프린터기")).isEqualTo("가");
