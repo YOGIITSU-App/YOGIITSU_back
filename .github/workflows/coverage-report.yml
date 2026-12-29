@@ -27,7 +27,7 @@ jobs:
         distribution: 'temurin'
         
     - name: Gradle 캐시 설정
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: |
           ~/.gradle/caches
@@ -70,7 +70,7 @@ jobs:
         fi
       
     - name: 커버리지 리포트 업로드
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       if: always()
       with:
         name: coverage-report
@@ -79,7 +79,7 @@ jobs:
         
     - name: PR에 커버리지 코멘트 등록
       if: github.event_name == 'pull_request' && steps.coverage-files.outputs.xml-exists == 'true'
-      uses: madrapps/jacoco-report@v1.6.1
+      uses: madrapps/jacoco-report@v1.8.0
       with:
         title: "⭐️Test Coverage Report⭐️"
         paths: ${{ github.workspace }}/build/reports/jacoco/test/jacocoTestReport.xml
@@ -90,7 +90,7 @@ jobs:
 
     - name: 테스트 리포트 업로드 (실패 시)
       if: steps.test.outcome == 'failure'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: test-report
         path: build/reports/tests/test/
