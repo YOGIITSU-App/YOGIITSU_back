@@ -96,10 +96,7 @@ jacocoTestReport {
 			'**/dto/**',
 			'**/exception/**',
 			'**/enums/**',
-			'**/jwt/**',
-			'**/util/**',
 			'**/converter/**',
-			'**/scheduler/**',
 			'**/config/**',
 			'**/YogiitsuApplication.class'
 		])
