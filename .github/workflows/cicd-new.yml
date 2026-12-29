@@ -32,6 +32,19 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
+      # 서버 ERROR 로그 알림용 웹훅 주소를 JAR 내부 설정 파일로 포함한다.
+      # (서버의 배포 스크립트를 수정하지 않고 전달하기 위함. 파일은 저장소에 커밋되지 않는다.)
+      - name: Embed alert webhook into build
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -n "$DISCORD_WEBHOOK_URL" ]; then
+            echo "alert.discord.webhook-url=$DISCORD_WEBHOOK_URL" > src/main/resources/alert.properties
+            echo "alert.properties created"
+          else
+            echo "DISCORD_WEBHOOK_URL is not set. Error alerts will be disabled."
+          fi
+
       # 테스트 실패 시 배포 중단
       - name: Build and test with Gradle
         run: ./gradlew build

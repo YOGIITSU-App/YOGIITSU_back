@@ -47,3 +47,6 @@ application-*.yml
 logs/
 .claude/settings.local.json
 .claude/worktrees/
+
+### Build-time generated secrets ###
+src/main/resources/alert.properties

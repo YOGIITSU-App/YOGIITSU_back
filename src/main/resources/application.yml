@@ -1,6 +1,9 @@
 spring:
   application:
     name: YOGIITSU
+  config:
+    # 배포 빌드 시 workflow가 만드는 선택적 설정 파일 (Discord 오류 알림 웹훅 주소). 저장소에는 포함하지 않는다.
+    import: optional:classpath:alert.properties
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
@@ -102,6 +105,10 @@ apple:
   key-id: ${APPLE_KEY_ID}
   private-key-content: ${APPLE_PRIVATE_KEY_CONTENT}
   
+alert:
+  discord:
+    webhook-url: ${DISCORD_WEBHOOK_URL:}   # 서버 ERROR 로그 알림용 (dev/prod 프로필에서만 사용)
+
 kakao:
   app-id: ${KAKAO_APP_ID:}   # 카카오 앱 ID (설정 시 로그인 토큰의 발급 앱 검증)
 
