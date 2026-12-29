@@ -16,7 +16,7 @@ public interface DepartmentRepository extends JpaRepository<Department, Long> {
 
 	List<Department> findByCollegeIdIsNullOrderByDepartmentNameAsc();
 
-	@Query("SELECT d FROM Department d JOIN FETCH d.building WHERE d.id = :id")
+	@Query("SELECT d FROM Department d LEFT JOIN FETCH d.building WHERE d.id = :id")
 	Optional<Department> findByIdWithBuilding(@Param("id") Long id);
 
 	long countByBuilding_Id(Long buildingId);
