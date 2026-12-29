@@ -6,9 +6,17 @@ on:
       - develop
       - main
 
+# 같은 브랜치의 배포는 한 번에 하나만 실행한다.
+# - 실행 중인 배포는 중간에 끊지 않는다 (서버가 어중간한 상태로 남는 것을 방지).
+# - 대기 중인 배포가 있을 때 새 커밋이 들어오면 이전 대기 건은 취소되고 최신 커밋만 배포된다.
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout code
