@@ -10,6 +10,8 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
-  allow_non_default_branch: true
+    # 기본 브랜치(main) 외에 리뷰할 대상 브랜치
+    base_branches:
+      - "develop"
 chat:
   auto_reply: true
