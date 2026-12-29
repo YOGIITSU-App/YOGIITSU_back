@@ -42,3 +42,8 @@ out/
 ### Application YML (local/dev config) ###
 src/main/resources/application-*.yml
 application-*.yml
+
+### Local logs / personal tool settings ###
+logs/
+.claude/settings.local.json
+.claude/worktrees/
