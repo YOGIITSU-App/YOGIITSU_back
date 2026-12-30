@@ -108,7 +108,7 @@ firebase:
 tmap:
   app-key: ${TMAP_APP_KEY}
   base-url: https://apis.openapi.sk.com
-  daily-limit: 900
+  daily-limit: 1000
   uncached-limit: 200
   snap-threshold-meters: 50
   campus:
