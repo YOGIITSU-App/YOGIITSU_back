@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 790" width="1280" height="790" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',sans-serif" role="img" aria-label="요기있수 서비스 아키텍처">
+<defs>
+<marker id="ae" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#495057"/></marker>
+<marker id="as" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="#495057"/></marker>
+</defs>
+<rect width="1280" height="790" fill="#ffffff"/>
+<text x="30" y="36" font-size="20" font-weight="700" fill="#212529">요기있수 서비스 아키텍처</text>
+<rect x="30" y="60" width="230" height="300" rx="14" fill="#f8f9fa" stroke="#dee2e6" stroke-width="1.5"/>
+<text x="46" y="86" font-size="14" font-weight="700" fill="#495057">클라이언트</text>
+<rect x="50" y="100" width="190" height="110" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="50" y="110" width="4" height="90" rx="2" fill="#15aabf"/>
+<text x="68" y="143" font-size="15" font-weight="700" fill="#212529">모바일 앱</text>
+<text x="68" y="164" font-size="12.5" fill="#495057">React Native</text>
+<text x="68" y="182" font-size="12.5" fill="#495057">Android · iOS</text>
+<rect x="50" y="230" width="190" height="110" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="50" y="240" width="4" height="90" rx="2" fill="#15aabf"/>
+<text x="68" y="273" font-size="15" font-weight="700" fill="#212529">웹</text>
+<text x="68" y="294" font-size="12.5" fill="#495057">web.yogiitsu.app</text>
+<text x="68" y="312" font-size="12.5" fill="#495057">리뷰 페이지</text>
+<rect x="30" y="410" width="230" height="210" rx="14" fill="#f8f9fa" stroke="#dee2e6" stroke-width="1.5"/>
+<text x="46" y="436" font-size="14" font-weight="700" fill="#495057">지도 API (앱에서 호출)</text>
+<rect x="50" y="450" width="190" height="65" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="50" y="460" width="4" height="45" rx="2" fill="#fab005"/>
+<text x="68" y="488" font-size="15" font-weight="700" fill="#212529">Kakao Map API</text>
+<rect x="50" y="530" width="190" height="65" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="50" y="540" width="4" height="45" rx="2" fill="#fab005"/>
+<text x="68" y="568" font-size="15" font-weight="700" fill="#212529">TMAP 보행자 경로 API</text>
+<rect x="300" y="190" width="110" height="80" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="300" y="200" width="4" height="60" rx="2" fill="#f76707"/>
+<text x="318" y="227" font-size="15" font-weight="700" fill="#212529">Route 53</text>
+<text x="318" y="248" font-size="12.5" fill="#495057">DNS</text>
+<rect x="450" y="60" width="500" height="560" rx="14" fill="#fff9f2" stroke="#ffc078" stroke-width="1.5"/>
+<text x="466" y="86" font-size="14" font-weight="700" fill="#d9480f">AWS</text>
+<rect x="470" y="100" width="460" height="370" rx="14" fill="#ffffff" stroke="#ffd8a8" stroke-width="1.5"/>
+<text x="486" y="126" font-size="14" font-weight="700" fill="#e8590c">EC2 (Ubuntu)</text>
+<rect x="490" y="140" width="420" height="70" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="490" y="150" width="4" height="50" rx="2" fill="#2f9e44"/>
+<text x="508" y="172" font-size="15" font-weight="700" fill="#212529">Nginx</text>
+<text x="508" y="193" font-size="12.5" fill="#495057">HTTPS 종료 (Let's Encrypt · Certbot), 리버스 프록시</text>
+<rect x="490" y="270" width="200" height="180" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="490" y="280" width="4" height="160" rx="2" fill="#2f9e44"/>
+<text x="508" y="321" font-size="15" font-weight="700" fill="#212529">yogiitsu-prod</text>
+<text x="508" y="342" font-size="12.5" fill="#495057">Docker 컨테이너</text>
+<text x="508" y="360" font-size="12.5" fill="#495057">Spring Boot 3.5 · Java 21</text>
+<text x="508" y="378" font-size="12.5" fill="#495057">Spring Security + JWT</text>
+<text x="508" y="396" font-size="12.5" fill="#495057">JPA · Caffeine 캐시</text>
+<text x="508" y="414" font-size="12.5" fill="#495057">스케줄러 (ShedLock)</text>
+<rect x="710" y="270" width="200" height="180" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="710" y="280" width="4" height="160" rx="2" fill="#74b816"/>
+<text x="728" y="339" font-size="15" font-weight="700" fill="#212529">yogiitsu-dev</text>
+<text x="728" y="360" font-size="12.5" fill="#495057">Docker 컨테이너</text>
+<text x="728" y="378" font-size="12.5" fill="#495057">운영과 같은 구성</text>
+<text x="728" y="396" font-size="12.5" fill="#495057">Swagger 문서 제공</text>
+<rect x="490" y="500" width="200" height="95" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="490" y="510" width="4" height="75" rx="2" fill="#1c7ed6"/>
+<text x="508" y="544" font-size="15" font-weight="700" fill="#212529">MySQL</text>
+<text x="508" y="566" font-size="12.5" fill="#495057">회원 · 건물 · 학식 · 공지</text>
+<rect x="710" y="500" width="200" height="95" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="710" y="510" width="4" height="75" rx="2" fill="#e03131"/>
+<text x="728" y="536" font-size="15" font-weight="700" fill="#212529">S3</text>
+<text x="728" y="556" font-size="12.5" fill="#495057">건물 · 층별 이미지</text>
+<text x="728" y="574" font-size="12.5" fill="#495057">앱이 이미지 URL로 조회</text>
+<rect x="1000" y="60" width="250" height="330" rx="14" fill="#f8f9fa" stroke="#dee2e6" stroke-width="1.5"/>
+<text x="1016" y="86" font-size="14" font-weight="700" fill="#495057">외부 서비스</text>
+<rect x="1020" y="100" width="210" height="58" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="1020" y="110" width="4" height="38" rx="2" fill="#f59f00"/>
+<text x="1038" y="135" font-size="15" font-weight="700" fill="#212529">Firebase Cloud Messaging</text>
+<rect x="1020" y="170" width="210" height="58" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="1020" y="180" width="4" height="38" rx="2" fill="#f59f00"/>
+<text x="1038" y="205" font-size="15" font-weight="700" fill="#212529">Gmail SMTP</text>
+<rect x="1020" y="240" width="210" height="62" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="1020" y="250" width="4" height="42" rx="2" fill="#f59f00"/>
+<text x="1038" y="268" font-size="15" font-weight="700" fill="#212529">소셜 로그인</text>
+<text x="1038" y="289" font-size="12.5" fill="#495057">Google · Kakao · Apple</text>
+<rect x="1020" y="314" width="210" height="62" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="1020" y="324" width="4" height="42" rx="2" fill="#f59f00"/>
+<text x="1038" y="342" font-size="15" font-weight="700" fill="#212529">수원대 홈페이지</text>
+<text x="1038" y="363" font-size="12.5" fill="#495057">학식 메뉴 수집</text>
+<rect x="1000" y="420" width="250" height="200" rx="14" fill="#f3f0ff" stroke="#d0bfff" stroke-width="1.5"/>
+<text x="1016" y="446" font-size="14" font-weight="700" fill="#5f3dc4">CI/CD</text>
+<rect x="1020" y="455" width="210" height="62" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="1020" y="465" width="4" height="42" rx="2" fill="#7950f2"/>
+<text x="1038" y="483" font-size="15" font-weight="700" fill="#212529">GitHub</text>
+<text x="1038" y="504" font-size="12.5" fill="#495057">develop → dev · main → prod</text>
+<rect x="1020" y="535" width="210" height="68" rx="10" fill="#ffffff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="1020" y="545" width="4" height="48" rx="2" fill="#7950f2"/>
+<text x="1038" y="557" font-size="15" font-weight="700" fill="#212529">GitHub Actions</text>
+<text x="1038" y="578" font-size="12.5" fill="#495057">테스트 → 빌드 → SSH 배포</text>
+<text x="1038" y="596" font-size="12.5" fill="#495057">배포 후 헬스체크</text>
+<rect x="450" y="680" width="800" height="80" rx="10" fill="#f5f6ff" stroke="#ced4da" stroke-width="1.2"/>
+<rect x="450" y="690" width="4" height="60" rx="2" fill="#5865f2"/>
+<text x="468" y="717" font-size="15" font-weight="700" fill="#212529">Discord 알림</text>
+<text x="468" y="738" font-size="12.5" fill="#495057">서버 오류(ERROR 로그) · 배포 실패 · 가동 점검 · 일일 상태 리포트</text>
+<path d="M260,230 L298,230" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<path d="M410,230 L440,230 L440,175 L488,175" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<rect x="319" y="166" width="72" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="355" y="180" font-size="12" fill="#343a40" text-anchor="middle">HTTPS</text>
+<path d="M590,210 L590,268" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<rect x="514" y="232" width="152" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="590" y="246" font-size="12" fill="#343a40" text-anchor="middle">yogiitsu.app</text>
+<path d="M810,210 L810,268" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<rect x="711" y="232" width="198" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="810" y="246" font-size="12" fill="#343a40" text-anchor="middle">dev.yogiitsu.app</text>
+<path d="M590,450 L590,498" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<path d="M790,450 L790,478 L640,478 L640,498" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<path d="M145,360 L145,408" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<path d="M930,225 L998,225" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<path d="M1020,569 L975,569 L975,400 L932,400" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<path d="M1125,517 L1125,533" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)"/>
+<path d="M700,620 L700,678" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)" stroke-dasharray="5 4"/>
+<rect x="664" y="641" width="72" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="700" y="655" font-size="12" fill="#343a40" text-anchor="middle">오류 알림</text>
+<path d="M1125,620 L1125,678" fill="none" stroke="#495057" stroke-width="1.6" marker-end="url(#ae)" stroke-dasharray="5 4"/>
+<rect x="1060" y="641" width="129" height="20" rx="4" fill="#ffffff" opacity="0.92"/>
+<text x="1125" y="655" font-size="12" fill="#343a40" text-anchor="middle">배포 · 점검 결과</text>
+</svg>

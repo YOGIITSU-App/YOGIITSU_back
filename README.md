@@ -101,7 +101,7 @@
 ## 아키텍처
 
 <p align="center">
-  <img width="800" alt="서비스 아키텍처" src="https://github.com/user-attachments/assets/6a38383c-fcbd-4f4a-af8d-0625c570ed70" />
+  <img width="100%" alt="서비스 아키텍처" src="docs/images/architecture.svg" />
 </p>
 
 <details>
