@@ -135,7 +135,7 @@
 |:--|:--|
 | 언어 · 프레임워크 | Java 21, Spring Boot 3.5.16 |
 | 보안 | Spring Security, JWT (액세스/리프레시 토큰), 메서드 보안(`@PreAuthorize`), 요청 횟수 제한 |
-| 데이터베이스 · ORM | MySQL, JPA |
+| 데이터베이스 · ORM | MySQL (EC2 내 설치), JPA |
 | 캐시 | Caffeine (변경이 드문 조회 데이터) |
 | 스케줄링 | Spring Scheduler + ShedLock (학식 크롤링, 만료 데이터 정리) |
 | 푸시 알림 | Firebase Cloud Messaging |
@@ -170,7 +170,7 @@
 
 | 구분 | 사용 기술 |
 |:--|:--|
-| 클라우드 | AWS — EC2(컴퓨팅), RDS(데이터베이스), S3(스토리지), CloudFront(CDN), CloudWatch(모니터링) |
+| 클라우드 | AWS — EC2(컴퓨팅), S3(스토리지), CloudFront(CDN), CloudWatch(모니터링 · 이메일 알림) |
 | 컨테이너 | Docker, Docker Compose |
 | 웹 서버 | Nginx |
 | 도메인 · 인증서 | Route 53, Certbot (SSL/TLS) |
