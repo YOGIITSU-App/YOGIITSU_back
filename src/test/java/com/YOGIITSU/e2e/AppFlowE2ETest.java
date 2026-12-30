@@ -77,7 +77,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 	"apple.team-id=test",
 	"apple.key-id=test",
 	"apple.private-key-content=test",
-	"firebase.service-account-path="
+	"firebase.service-account-path=",
+	"TMAP_APP_KEY=test-key"
 })
 class AppFlowE2ETest {
 
