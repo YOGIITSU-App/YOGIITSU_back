@@ -86,6 +86,12 @@ public class TmapRouteService {
 	}
 
 	private PedestrianRouteResponseDto handleCurrentLocation(double lat, double lon, Building endBuilding) {
+		if (endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
+			log.warn("도착 건물 좌표 누락 — FALLBACK: endId={}", endBuilding.getId());
+			fallbackCount.increment();
+			return buildFallback(lon, lat, "현재위치", lon, lat, endBuilding.getName(), false, null);
+		}
+
 		if (!isInsideCampus(lat, lon)) {
 			outOfCampus.increment();
 			fallbackCount.increment();
@@ -123,6 +129,20 @@ public class TmapRouteService {
 
 	private PedestrianRouteResponseDto handleBuildingPair(Building startBuilding, Building endBuilding,
 														   boolean snapped, SnappedBuildingDto snappedDto) {
+		// 좌표 null 검증: 좌표 없는 건물은 FALLBACK
+		if (startBuilding.getLatitude() == null || startBuilding.getLongitude() == null
+			|| endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
+			log.warn("건물 좌표 누락 — FALLBACK: startId={}, endId={}", startBuilding.getId(), endBuilding.getId());
+			fallbackCount.increment();
+			return buildFallback(
+				startBuilding.getLongitude() != null ? startBuilding.getLongitude() : 0.0,
+				startBuilding.getLatitude() != null ? startBuilding.getLatitude() : 0.0,
+				startBuilding.getName(),
+				endBuilding.getLongitude() != null ? endBuilding.getLongitude() : 0.0,
+				endBuilding.getLatitude() != null ? endBuilding.getLatitude() : 0.0,
+				endBuilding.getName(), snapped, snappedDto);
+		}
+
 		// 출발 == 도착: TMAP 호출 없이 직선 FALLBACK
 		if (startBuilding.getId().equals(endBuilding.getId())) {
 			fallbackCount.increment();
@@ -243,6 +263,12 @@ public class TmapRouteService {
 
 	private PedestrianRouteResponseDto handleUncached(double lon, double lat, String startName,
 													   Building endBuilding) {
+		if (endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
+			log.warn("도착 건물 좌표 누락 — FALLBACK: endId={}", endBuilding.getId());
+			fallbackCount.increment();
+			return buildFallback(lon, lat, startName, lon, lat, endBuilding.getName(), false, null);
+		}
+
 		LocalDate today = LocalDate.now(clock);
 
 		try {
@@ -328,7 +354,9 @@ public class TmapRouteService {
 			Map<String, Object> responseMap = objectMapper.readValue(json,
 				new TypeReference<Map<String, Object>>() {});
 			Object features = responseMap.get("features");
-			return features instanceof List && !((List<?>) features).isEmpty();
+			if (!(features instanceof List) || ((List<?>) features).isEmpty()) return false;
+			// null 요소가 포함된 응답이 캐시에 저장되지 않도록 검증
+			return ((List<?>) features).stream().noneMatch(java.util.Objects::isNull);
 		} catch (Exception e) {
 			return false;
 		}
