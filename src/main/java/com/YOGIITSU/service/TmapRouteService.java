@@ -7,7 +7,9 @@ import com.YOGIITSU.dto.ResponseDto.PedestrianRouteResponseDto;
 import com.YOGIITSU.dto.ResponseDto.SnappedBuildingDto;
 import com.YOGIITSU.entity.Building;
 import com.YOGIITSU.entity.RouteCache;
+import com.YOGIITSU.exception.ErrorCode;
 import com.YOGIITSU.exception.building.BuildingNotFoundException;
+import com.YOGIITSU.exception.system.SystemException;
 import com.YOGIITSU.repository.ApiQuotaRepository;
 import com.YOGIITSU.repository.BuildingRepository;
 import com.YOGIITSU.repository.RouteCacheRepository;
@@ -87,9 +89,8 @@ public class TmapRouteService {
 
 	private PedestrianRouteResponseDto handleCurrentLocation(double lat, double lon, Building endBuilding) {
 		if (endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
-			log.warn("도착 건물 좌표 누락 — FALLBACK: endId={}", endBuilding.getId());
-			fallbackCount.increment();
-			return buildFallback(lon, lat, "현재위치", lon, lat, endBuilding.getName(), false, null);
+			log.error("도착 건물 좌표 누락: endId={}", endBuilding.getId());
+			throw new SystemException(ErrorCode.INTERNAL_SERVER_ERROR, "buildingId=" + endBuilding.getId());
 		}
 
 		if (!isInsideCampus(lat, lon)) {
@@ -129,18 +130,12 @@ public class TmapRouteService {
 
 	private PedestrianRouteResponseDto handleBuildingPair(Building startBuilding, Building endBuilding,
 														   boolean snapped, SnappedBuildingDto snappedDto) {
-		// 좌표 null 검증: 좌표 없는 건물은 FALLBACK
+		// 좌표 null 검증
 		if (startBuilding.getLatitude() == null || startBuilding.getLongitude() == null
 			|| endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
-			log.warn("건물 좌표 누락 — FALLBACK: startId={}, endId={}", startBuilding.getId(), endBuilding.getId());
-			fallbackCount.increment();
-			return buildFallback(
-				startBuilding.getLongitude() != null ? startBuilding.getLongitude() : 0.0,
-				startBuilding.getLatitude() != null ? startBuilding.getLatitude() : 0.0,
-				startBuilding.getName(),
-				endBuilding.getLongitude() != null ? endBuilding.getLongitude() : 0.0,
-				endBuilding.getLatitude() != null ? endBuilding.getLatitude() : 0.0,
-				endBuilding.getName(), snapped, snappedDto);
+			log.error("건물 좌표 누락: startId={}, endId={}", startBuilding.getId(), endBuilding.getId());
+			throw new SystemException(ErrorCode.INTERNAL_SERVER_ERROR,
+				"startId=" + startBuilding.getId() + ", endId=" + endBuilding.getId());
 		}
 
 		// 출발 == 도착: TMAP 호출 없이 직선 FALLBACK
@@ -264,9 +259,8 @@ public class TmapRouteService {
 	private PedestrianRouteResponseDto handleUncached(double lon, double lat, String startName,
 													   Building endBuilding) {
 		if (endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
-			log.warn("도착 건물 좌표 누락 — FALLBACK: endId={}", endBuilding.getId());
-			fallbackCount.increment();
-			return buildFallback(lon, lat, startName, lon, lat, endBuilding.getName(), false, null);
+			log.error("도착 건물 좌표 누락: endId={}", endBuilding.getId());
+			throw new SystemException(ErrorCode.INTERNAL_SERVER_ERROR, "buildingId=" + endBuilding.getId());
 		}
 
 		LocalDate today = LocalDate.now(clock);
@@ -355,8 +349,12 @@ public class TmapRouteService {
 				new TypeReference<Map<String, Object>>() {});
 			Object features = responseMap.get("features");
 			if (!(features instanceof List) || ((List<?>) features).isEmpty()) return false;
-			// null 요소가 포함된 응답이 캐시에 저장되지 않도록 검증
-			return ((List<?>) features).stream().noneMatch(java.util.Objects::isNull);
+			// null 요소 및 geometry 구조 누락 응답이 캐시에 저장되지 않도록 검증
+			for (Object feature : (List<?>) features) {
+				if (!(feature instanceof Map)) return false;
+				if (((Map<?, ?>) feature).get("geometry") == null) return false;
+			}
+			return true;
 		} catch (Exception e) {
 			return false;
 		}
