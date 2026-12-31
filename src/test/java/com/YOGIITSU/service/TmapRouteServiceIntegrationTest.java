@@ -496,12 +496,13 @@ class TmapRouteServiceIntegrationTest {
 
 		assertThat(result.getSnapped()).isTrue();
 		assertThat(result.getSnappedBuilding()).isNotNull();
-		assertThat(result.getSource()).isIn("TMAP", "CACHE", "FALLBACK");
+		assertThat(result.getSource()).isEqualTo("TMAP");
+		assertThat(result.getTravelTime()).isEqualTo(300);
 
 		assertThat(cnt("tmap.snapped.count") - snappedBefore).isEqualTo(1.0);
-		// snap 후 handleBuildingPair로 진입 → L1/L2 미스면 TMAP 호출
-		assertThat(cnt("tmap.call.count")    - callBefore).isGreaterThanOrEqualTo(0.0);
-		assertThat(cnt("tmap.cache.miss")    - missBefore).isGreaterThanOrEqualTo(0.0);
+		// snap 후 handleBuildingPair로 진입 → L1/L2 미스이므로 TMAP 1회 호출
+		assertThat(cnt("tmap.call.count")    - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.cache.miss")    - missBefore).isEqualTo(1.0);
 	}
 
 	@DisplayName("경로조회_FALLBACK_features없음L1L2저장안됨")
