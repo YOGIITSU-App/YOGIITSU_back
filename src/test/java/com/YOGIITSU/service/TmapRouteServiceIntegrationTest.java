@@ -638,6 +638,72 @@ class TmapRouteServiceIntegrationTest {
 	}
 
 	/**
+	 * 개강 첫 주 실제 요청량(1,191건) 기준 부하 시나리오.
+	 * 15개 건물 쌍을 가중 분포로 반복 요청 → 쌍당 최초 1회만 TMAP 호출, 나머지는 캐시 적중.
+	 * 콘솔에 TMAP 호출 수·캐시 적중률·실패 건수를 출력한다.
+	 */
+	@DisplayName("부하시나리오_1191건_캐시적중률검증")
+	@Test
+	void 부하시나리오_1191건_캐시적중률검증() throws Exception {
+		stubTmapOk(300);
+
+		// 15개 건물 쌍 생성
+
+		int pairCount = 15;
+		List<Long[]> pairs = new ArrayList<>();
+		for (int i = 0; i < pairCount; i++) {
+			double lat = 37.01 + i * 0.005;
+			Building s = buildingRepository.save(
+				Building.builder().name("출발" + i).latitude(lat).longitude(127.01).build());
+			Building e = buildingRepository.save(
+				Building.builder().name("도착" + i).latitude(lat).longitude(127.09).build());
+			pairs.add(new Long[]{s.getId(), e.getId()});
+		}
+
+		// 한도를 충분히 높게 설정 (15쌍 초기 TMAP 호출 허용)
+		LocalDate today = LocalDate.now(clock);
+		apiQuotaRepository.save(ApiQuota.builder()
+			.quotaDate(today).used(0).uncachedUsed(0).limitCount(2000).uncachedLimit(50).build());
+
+		// 가중 분포 (합계 1,191건)
+		int[] dist = {200, 150, 120, 100, 90, 80, 70, 60, 50, 50, 50, 50, 50, 50, 21};
+
+		double callBefore     = cnt("tmap.call.count");
+		double hitBefore      = cnt("tmap.cache.hit");
+		double missBefore     = cnt("tmap.cache.miss");
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		int total = 0;
+		for (int i = 0; i < pairCount; i++) {
+			Long sId = pairs.get(i)[0], eId = pairs.get(i)[1];
+			for (int j = 0; j < dist[i]; j++) {
+				tmapRouteService.getRoute(buildDto(sId, eId, null, null));
+				total++;
+			}
+		}
+
+		double tmapCalls  = cnt("tmap.call.count")    - callBefore;
+		double cacheHits  = cnt("tmap.cache.hit")     - hitBefore;
+		double cacheMiss  = cnt("tmap.cache.miss")    - missBefore;
+		double fallbacks  = cnt("tmap.fallback.count") - fallbackBefore;
+		double hitRate    = cacheHits / total * 100;
+
+		System.out.println("\n========== 부하 시나리오 결과 ==========");
+		System.out.printf("총 요청 수     : %d건%n",   total);
+		System.out.printf("TMAP 실제 호출 : %.0f건%n", tmapCalls);
+		System.out.printf("캐시 적중      : %.0f건%n", cacheHits);
+		System.out.printf("캐시 미스      : %.0f건%n", cacheMiss);
+		System.out.printf("Fallback       : %.0f건%n", fallbacks);
+		System.out.printf("캐시 적중률    : %.1f%%%n",  hitRate);
+		System.out.println("=========================================\n");
+
+		assertThat(total).isEqualTo(1_191);
+		assertThat((int) tmapCalls).isEqualTo(pairCount);
+		assertThat((int) fallbacks).isEqualTo(0);
+		assertThat(hitRate).isGreaterThan(90.0);
+	}
+
+	/**
 	 * 응답 지연(6초) → responseTimeout(5초) 초과 → FALLBACK, tmap.call.error 증가.
 	 * WireMock 고정 딜레이를 사용하므로 약 5~6초가 소요된다.
 	 */
