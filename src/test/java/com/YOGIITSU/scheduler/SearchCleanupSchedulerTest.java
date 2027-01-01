@@ -1,6 +1,7 @@
 package com.YOGIITSU.scheduler;
 
 import com.YOGIITSU.repository.RecentSearchRepository;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -9,6 +10,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.LocalDateTime;
 
@@ -37,5 +39,15 @@ class SearchCleanupSchedulerTest {
 		// 기준 시각은 실행 시점의 30일 전이다
 		Duration diff = Duration.between(threshold.getValue(), before.minusDays(30)).abs();
 		assertThat(diff).isLessThan(Duration.ofSeconds(5));
+	}
+
+	@Test
+	@DisplayName("deleteOldSearches에_SchedulerLock이_지정한_이름으로_붙어있다")
+	void deleteOldSearches_hasSchedulerLock() throws NoSuchMethodException {
+		Method method = SearchCleanupScheduler.class.getMethod("deleteOldSearches");
+		SchedulerLock lock = method.getAnnotation(SchedulerLock.class);
+
+		assertThat(lock).isNotNull();
+		assertThat(lock.name()).isEqualTo("recentSearch.cleanup");
 	}
 }
