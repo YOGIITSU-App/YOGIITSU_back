@@ -22,10 +22,16 @@ public class CacheConfig {
 	public static final String SHORTCUT_DETAIL = "shortcutDetail";
 
 	public static final String ROUTE_CACHE = "routeCache";
+	public static final String ROUTE_FAILURE_CACHE = "routeFailureCache";
 
 	private static final Duration TTL = Duration.ofHours(1);
 	private static final long MAX_ENTRIES_PER_CACHE = 200;
 	private static final long ROUTE_MAX_ENTRIES = 600;
+
+	// TTL 30초: 장애 중 반복 호출 방지와 복구 후 재시도 사이의 균형.
+	// 너무 짧으면 장애 중 과다 호출이 반복되고, 너무 길면 복구 후 재시도가 지연된다.
+	private static final Duration FAILURE_TTL = Duration.ofSeconds(30);
+	private static final long FAILURE_MAX_ENTRIES = 600;
 
 	@Bean
 	public CacheManager cacheManager() {
@@ -40,6 +46,12 @@ public class CacheConfig {
 			Caffeine.newBuilder()
 				.expireAfterWrite(TTL)
 				.maximumSize(ROUTE_MAX_ENTRIES)
+				.build());
+
+		cacheManager.registerCustomCache(ROUTE_FAILURE_CACHE,
+			Caffeine.newBuilder()
+				.expireAfterWrite(FAILURE_TTL)
+				.maximumSize(FAILURE_MAX_ENTRIES)
 				.build());
 
 		return cacheManager;
