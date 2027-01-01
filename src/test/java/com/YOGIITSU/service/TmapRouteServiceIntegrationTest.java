@@ -5,10 +5,12 @@ import com.YOGIITSU.dto.RequestDto.PedestrianRouteRequestDto;
 import com.YOGIITSU.dto.ResponseDto.PedestrianRouteResponseDto;
 import com.YOGIITSU.entity.ApiQuota;
 import com.YOGIITSU.entity.Building;
+import com.YOGIITSU.exception.auth.TooManyRequestsException;
 import com.YOGIITSU.repository.ApiQuotaRepository;
 import com.YOGIITSU.repository.BuildingRepository;
 import com.YOGIITSU.repository.RouteCacheRepository;
 import com.YOGIITSU.scheduler.CafeteriaScheduler;
+import com.YOGIITSU.security.AttemptLimiter;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -25,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -43,6 +46,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * TmapRouteService 통합 테스트
@@ -81,7 +85,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 	"TMAP_APP_KEY=test-key",
 	"tmap.app-key=test-key",
 	"tmap.daily-limit=10",
-	"tmap.uncached-limit=3",
+	"tmap.uncached-limit=6",
+	"tmap.uncached-ip-per-minute=2",
+	"tmap.uncached-ip-per-day=4",
 	"tmap.snap-threshold-meters=50.0",
 	// 캠퍼스 범위: 위도 37.0~37.1, 경도 127.0~127.1
 	"tmap.campus.lat-min=37.0",
@@ -147,6 +153,13 @@ class TmapRouteServiceIntegrationTest {
 	@Autowired CacheManager         cacheManager;
 	@Autowired MutableClock         clock;
 	@Autowired MeterRegistry        meterRegistry;
+	@Autowired AttemptLimiter       attemptLimiter;
+
+	// IP 제한 테스트에 사용하는 모든 IP 목록 (BeforeEach에서 키 초기화)
+	private static final List<String> TEST_IPS = List.of(
+		"1.2.3.4", "5.6.7.8",
+		"2.0.0.1", "2.0.0.2", "2.0.0.3", "2.0.0.4", "2.0.0.5", "2.0.0.6", "2.0.0.7"
+	);
 
 	// ------------------------------------------------------------------ 픽스처 --
 
@@ -161,6 +174,11 @@ class TmapRouteServiceIntegrationTest {
 		clearL1Cache();
 		wireMock.resetAll();
 		clock.reset(Instant.parse("2026-01-15T01:00:00Z"));
+
+		// IP 제한 키 초기화 (AttemptLimiter는 컨텍스트 내에서 공유됨)
+		TEST_IPS.stream()
+			.map(ip -> "route-uncached:" + ip)
+			.forEach(attemptLimiter::reset);
 
 		buildingA = buildingRepository.save(Building.builder()
 			.name("A동").latitude(37.05).longitude(127.05).build());
@@ -275,7 +293,11 @@ class TmapRouteServiceIntegrationTest {
 		}
 		""";
 
-	// ================================================================ 시나리오 ================================================================
+	/** 비캐시 흐름 진입 좌표 (캠퍼스 내부, snap 임계 50m 초과) */
+	private static final double UNCACHED_LAT = 37.055;
+	private static final double UNCACHED_LON = 127.055;
+
+	// ================================================================ 기존 시나리오 ================================================================
 
 	@DisplayName("경로조회_성공_TMAP호출후L2캐시저장")
 	@Test
@@ -286,7 +308,7 @@ class TmapRouteServiceIntegrationTest {
 		double missBefore = cnt("tmap.cache.miss");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		assertThat(result.getSource()).isEqualTo("TMAP");
 		assertThat(result.getTravelTime()).isEqualTo(300);
@@ -304,12 +326,12 @@ class TmapRouteServiceIntegrationTest {
 		var req = buildDto(buildingA.getId(), buildingB.getId(), null, null);
 
 		// 첫 호출 → TMAP
-		tmapRouteService.getRoute(req);
+		tmapRouteService.getRoute(req, "1.2.3.4");
 
 		double hitBefore = cnt("tmap.cache.hit");
 
 		// 두 번째 호출 → L1 캐시 적중
-		PedestrianRouteResponseDto second = tmapRouteService.getRoute(req);
+		PedestrianRouteResponseDto second = tmapRouteService.getRoute(req, "1.2.3.4");
 		assertThat(second.getSource()).isEqualTo("CACHE");
 		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
 
@@ -323,7 +345,7 @@ class TmapRouteServiceIntegrationTest {
 		var req = buildDto(buildingA.getId(), buildingB.getId(), null, null);
 
 		// 첫 호출로 L2 저장
-		tmapRouteService.getRoute(req);
+		tmapRouteService.getRoute(req, "1.2.3.4");
 
 		// L1 클리어
 		clearL1Cache();
@@ -332,7 +354,7 @@ class TmapRouteServiceIntegrationTest {
 		double missBefore = cnt("tmap.cache.miss");
 
 		// 재호출 → L2 적중 (TMAP 미호출)
-		PedestrianRouteResponseDto result = tmapRouteService.getRoute(req);
+		PedestrianRouteResponseDto result = tmapRouteService.getRoute(req, "1.2.3.4");
 		assertThat(result.getSource()).isEqualTo("CACHE");
 		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
 
@@ -353,7 +375,7 @@ class TmapRouteServiceIntegrationTest {
 		double missBefore = cnt("tmap.cache.miss");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		// findValidCache 미스(만료) → TMAP 재호출
 		assertThat(result.getSource()).isEqualTo("TMAP");
@@ -369,7 +391,7 @@ class TmapRouteServiceIntegrationTest {
 		double fallbackBefore = cnt("tmap.fallback.count");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingA.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingA.getId(), null, null), "1.2.3.4");
 
 		assertThat(result.getSource()).isEqualTo("FALLBACK");
 		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
@@ -389,7 +411,7 @@ class TmapRouteServiceIntegrationTest {
 		double staleBefore = cnt("tmap.cache.stale");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		// stale 캐시에서 반환 — totalTime=999
 		assertThat(result.getSource()).isEqualTo("CACHE");
@@ -412,7 +434,7 @@ class TmapRouteServiceIntegrationTest {
 		double fallbackBefore = cnt("tmap.fallback.count");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		assertThat(result.getSource()).isEqualTo("FALLBACK");
 
@@ -428,14 +450,14 @@ class TmapRouteServiceIntegrationTest {
 		// used = limit_count → tryConsumeCached 항상 0 반환
 		LocalDate today = LocalDate.now(clock);
 		apiQuotaRepository.save(ApiQuota.builder()
-			.quotaDate(today).used(10).uncachedUsed(0).limitCount(10).uncachedLimit(3).build());
+			.quotaDate(today).used(10).uncachedUsed(0).limitCount(10).uncachedLimit(6).build());
 
 		double callBefore     = cnt("tmap.call.count");
 		double missBefore     = cnt("tmap.cache.miss");
 		double fallbackBefore = cnt("tmap.fallback.count");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		assertThat(result.getSource()).isEqualTo("FALLBACK");
 		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
@@ -453,7 +475,7 @@ class TmapRouteServiceIntegrationTest {
 
 		// 캠퍼스 범위(37.0~37.1, 127.0~127.1) 밖
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 0.0, 0.0));
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 0.0, 0.0), "1.2.3.4");
 
 		assertThat(result.getSource()).isEqualTo("FALLBACK");
 		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
@@ -472,7 +494,7 @@ class TmapRouteServiceIntegrationTest {
 
 		// 캠퍼스 내부이지만 A동(37.05, 127.05)에서 ~700m 떨어진 좌표 → snap 임계(50m) 초과
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 37.055, 127.055));
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
 
 		assertThat(result.getSource()).isEqualTo("TMAP");
 		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
@@ -492,7 +514,7 @@ class TmapRouteServiceIntegrationTest {
 
 		// A동(37.05, 127.05)과 약 1m 거리 → snap 성공 (임계 50m 이내)
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 37.05001, 127.05001));
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 37.05001, 127.05001), "1.2.3.4");
 
 		assertThat(result.getSnapped()).isTrue();
 		assertThat(result.getSnappedBuilding()).isNotNull();
@@ -516,7 +538,7 @@ class TmapRouteServiceIntegrationTest {
 		double fallbackBefore = cnt("tmap.fallback.count");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		assertThat(result.getSource()).isEqualTo("FALLBACK");
 
@@ -547,7 +569,7 @@ class TmapRouteServiceIntegrationTest {
 		List<Future<PedestrianRouteResponseDto>> futures = new ArrayList<>();
 		for (int i = 0; i < 10; i++) {
 			futures.add(pool.submit(() ->
-				tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null))));
+				tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4")));
 		}
 		pool.shutdown();
 		pool.awaitTermination(10, TimeUnit.SECONDS);
@@ -575,10 +597,10 @@ class TmapRouteServiceIntegrationTest {
 		// 오늘 한도 소진
 		LocalDate today = LocalDate.now(clock);
 		apiQuotaRepository.save(ApiQuota.builder()
-			.quotaDate(today).used(10).uncachedUsed(0).limitCount(10).uncachedLimit(3).build());
+			.quotaDate(today).used(10).uncachedUsed(0).limitCount(10).uncachedLimit(6).build());
 
 		PedestrianRouteResponseDto first =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 		assertThat(first.getSource()).isEqualTo("FALLBACK");
 
 		// 다음 날로 Clock 이동
@@ -588,7 +610,7 @@ class TmapRouteServiceIntegrationTest {
 		double callBefore = cnt("tmap.call.count");
 
 		PedestrianRouteResponseDto second =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		// 새 날짜 행 생성 → tryConsumeCached 성공 → TMAP 호출
 		assertThat(second.getSource()).isEqualTo("TMAP");
@@ -607,7 +629,7 @@ class TmapRouteServiceIntegrationTest {
 		double fallbackBefore = cnt("tmap.fallback.count");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		// 429는 500과 동일하게 WebClientResponseException → callTmap null → FALLBACK
 		assertThat(result.getSource()).isEqualTo("FALLBACK");
@@ -628,7 +650,7 @@ class TmapRouteServiceIntegrationTest {
 		double fallbackBefore = cnt("tmap.fallback.count");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		// 401은 appKey 오류 — 500/429와 동일하게 FALLBACK 처리
 		assertThat(result.getSource()).isEqualTo("FALLBACK");
@@ -678,7 +700,7 @@ class TmapRouteServiceIntegrationTest {
 		for (int i = 0; i < pairCount; i++) {
 			Long sId = pairs.get(i)[0], eId = pairs.get(i)[1];
 			for (int j = 0; j < dist[i]; j++) {
-				tmapRouteService.getRoute(buildDto(sId, eId, null, null));
+				tmapRouteService.getRoute(buildDto(sId, eId, null, null), "1.2.3.4");
 				total++;
 			}
 		}
@@ -720,12 +742,280 @@ class TmapRouteServiceIntegrationTest {
 		double fallbackBefore = cnt("tmap.fallback.count");
 
 		PedestrianRouteResponseDto result =
-			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null));
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
 
 		assertThat(result.getSource()).isEqualTo("FALLBACK");
 		assertThat(cnt("tmap.call.count")     - callBefore).isEqualTo(1.0);
 		assertThat(cnt("tmap.call.error")     - errorBefore).isEqualTo(1.0);
 		assertThat(cnt("tmap.cache.miss")     - missBefore).isEqualTo(1.0);
 		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+	}
+
+	// ================================================================ IP 제한 시나리오 ================================================================
+
+	@DisplayName("IP제한_분당_초과시_429")
+	@Test
+	void IP제한_분당_초과시_429() throws Exception {
+		stubTmapOk(200);
+
+		// 분당 제한(2): 1번째·2번째 성공
+		PedestrianRouteResponseDto r1 =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		PedestrianRouteResponseDto r2 =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+
+		assertThat(r1.getSource()).isEqualTo("TMAP");
+		assertThat(r2.getSource()).isEqualTo("TMAP");
+
+		// 3번째 → 429
+		assertThatThrownBy(() ->
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4"))
+			.isInstanceOf(TooManyRequestsException.class);
+
+		wireMock.verify(2, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+	}
+
+	@DisplayName("IP제한_일일_초과시_429")
+	@Test
+	void IP제한_일일_초과시_429() throws Exception {
+		stubTmapOk(200);
+
+		// 일일 제한(4): 분당 2회씩 두 차례로 4건 소진
+		for (int i = 0; i < 2; i++) {
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		}
+		clock.advance(Duration.ofSeconds(61)); // 분당 윈도우 초기화
+		for (int i = 0; i < 2; i++) {
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		}
+
+		// 5번째 → 일일 제한 초과 → 429
+		assertThatThrownBy(() ->
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4"))
+			.isInstanceOf(TooManyRequestsException.class);
+
+		wireMock.verify(4, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+	}
+
+	@DisplayName("IP제한_시간경과후_재허용")
+	@Test
+	void IP제한_시간경과후_재허용() throws Exception {
+		stubTmapOk(200);
+
+		// 분당 제한(2) 소진
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+
+		assertThatThrownBy(() ->
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4"))
+			.isInstanceOf(TooManyRequestsException.class);
+
+		// 1분 초과 → 슬라이딩 윈도우 리셋
+		clock.advance(Duration.ofSeconds(61));
+
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+
+		assertThat(result.getSource()).isEqualTo("TMAP");
+	}
+
+	@DisplayName("IP제한_다른IP는_TMAP_경로_수신_전역한도_미소진")
+	@Test
+	void IP제한_다른IP는_TMAP_경로_수신_전역한도_미소진() throws Exception {
+		stubTmapOk(200);
+
+		// IP-A: 일일 제한(4) 소진 (분당 2회씩 2차례)
+		for (int i = 0; i < 2; i++) {
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		}
+		clock.advance(Duration.ofSeconds(61));
+		for (int i = 0; i < 2; i++) {
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		}
+
+		// IP-A 5번째 → 429
+		assertThatThrownBy(() ->
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4"))
+			.isInstanceOf(TooManyRequestsException.class);
+
+		// IP-B: 정상 TMAP 응답
+		PedestrianRouteResponseDto ipBResult =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "5.6.7.8");
+		assertThat(ipBResult.getSource()).isEqualTo("TMAP");
+
+		// 전역 uncached_used = 5 (A가 4 + B가 1), 6 미만으로 여유 있음
+		LocalDate today = LocalDate.now(clock);
+		ApiQuota quota = apiQuotaRepository.findById(today).orElseThrow();
+		assertThat(quota.getUncachedUsed()).isEqualTo(5);
+	}
+
+	@DisplayName("IP제한_요청은_TMAP미호출_quota미차감")
+	@Test
+	void IP제한_요청은_TMAP미호출_quota미차감() throws Exception {
+		stubTmapOk(200);
+
+		// 분당 제한(2) 소진
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+
+		double ipRejBefore  = cnt("tmap.uncached.ip.rejected");
+		double callBefore   = cnt("tmap.call.count");
+
+		// 3번째 → 429 (TMAP 미호출)
+		assertThatThrownBy(() ->
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4"))
+			.isInstanceOf(TooManyRequestsException.class);
+
+		// WireMock 2회만 호출 (3번째 차단)
+		wireMock.verify(2, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		// api_quota 차감 없음
+		LocalDate today = LocalDate.now(clock);
+		ApiQuota quota = apiQuotaRepository.findById(today).orElseThrow();
+		assertThat(quota.getUncachedUsed()).isEqualTo(2);
+
+		assertThat(cnt("tmap.uncached.ip.rejected") - ipRejBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.count") - callBefore).isEqualTo(0.0);
+	}
+
+	@DisplayName("IP제한_건물쌍_요청은_미적용")
+	@Test
+	void IP제한_건물쌍_요청은_미적용() throws Exception {
+		stubTmapOk(200);
+
+		// IP-A: 분당 제한 소진
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+
+		// 건물 쌍 요청 → IP 제한 무관, 정상 처리
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+
+		assertThat(result.getSource()).isIn("TMAP", "CACHE");
+	}
+
+	@DisplayName("IP제한_스냅_요청은_미적용")
+	@Test
+	void IP제한_스냅_요청은_미적용() throws Exception {
+		stubTmapOk(200);
+
+		// IP-A: 분당 제한 소진
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+
+		// snap 요청 (A동 1m 거리) → handleBuildingPair 경유, IP 제한 무관
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 37.05001, 127.05001), "1.2.3.4");
+
+		assertThat(result.getSnapped()).isTrue();
+		assertThat(result.getSource()).isIn("TMAP", "CACHE");
+	}
+
+	@DisplayName("IP제한_캠퍼스밖_요청은_미적용")
+	@Test
+	void IP제한_캠퍼스밖_요청은_미적용() throws Exception {
+		stubTmapOk(200);
+
+		// IP-A: 분당 제한(2) 소진
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+
+		// 캠퍼스 밖 → outOfCampus FALLBACK, IP 제한과 무관 (handleCurrentLocation에서 early return)
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), 0.0, 0.0), "1.2.3.4");
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+	}
+
+	@DisplayName("IP제한_동시요청_정확히_limit건만_통과")
+	@Test
+	void IP제한_동시요청_정확히_limit건만_통과() throws Exception {
+		stubTmapOk(200);
+		int limit = 2; // uncached-ip-per-minute=2
+		int threads = 6;
+
+		java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(threads);
+		java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+		AtomicInteger success  = new AtomicInteger(0);
+		AtomicInteger rejected = new AtomicInteger(0);
+
+		ExecutorService pool = Executors.newFixedThreadPool(threads);
+		List<Future<?>> futures = new ArrayList<>();
+
+		for (int i = 0; i < threads; i++) {
+			futures.add(pool.submit(() -> {
+				ready.countDown();
+				try { start.await(); } catch (InterruptedException ignored) {}
+				try {
+					tmapRouteService.getRoute(
+						buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+					success.incrementAndGet();
+				} catch (TooManyRequestsException e) {
+					rejected.incrementAndGet();
+				} catch (Exception e) {
+					throw new RuntimeException(e);
+				}
+			}));
+		}
+
+		ready.await();
+		start.countDown();
+		pool.shutdown();
+		pool.awaitTermination(10, TimeUnit.SECONDS);
+
+		for (Future<?> f : futures) f.get(); // 예외 전파
+
+		assertThat(success.get()).isEqualTo(limit);
+		assertThat(rejected.get()).isEqualTo(threads - limit);
+	}
+
+	@DisplayName("IP식별불가_제한없이_TMAP경로_수신_quota차감")
+	@Test
+	void IP식별불가_제한없이_TMAP경로_수신_quota차감() throws Exception {
+		stubTmapOk(200);
+
+		double ipUnidentifiedBefore = cnt("tmap.uncached.ip.unidentified");
+		double ipRejectedBefore     = cnt("tmap.uncached.ip.rejected");
+
+		// clientIp=null: 분당 제한(2)을 넘는 3번째 요청도 429 없이 TMAP 경로 수신
+		for (int i = 0; i < 3; i++) {
+			PedestrianRouteResponseDto r =
+				tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), null);
+			assertThat(r.getSource()).isEqualTo("TMAP");
+		}
+
+		// ip.unidentified 3 증가, ip.rejected 불변
+		assertThat(cnt("tmap.uncached.ip.unidentified") - ipUnidentifiedBefore).isEqualTo(3.0);
+		assertThat(cnt("tmap.uncached.ip.rejected")     - ipRejectedBefore).isEqualTo(0.0);
+
+		// api_quota uncached_used 3 차감
+		LocalDate today = LocalDate.now(clock);
+		ApiQuota quota = apiQuotaRepository.findById(today).orElseThrow();
+		assertThat(quota.getUncachedUsed()).isEqualTo(3);
+	}
+
+	@DisplayName("전역비캐시한도_소진시_FALLBACK_유지")
+	@Test
+	void 전역비캐시한도_소진시_FALLBACK_유지() throws Exception {
+		stubTmapOk(200);
+
+		// 서로 다른 IP 6개가 각 1건씩 → 전역 uncached_used = 6 = uncached-limit
+		String[] ips = {"2.0.0.1", "2.0.0.2", "2.0.0.3", "2.0.0.4", "2.0.0.5", "2.0.0.6"};
+		for (String ip : ips) {
+			PedestrianRouteResponseDto r =
+				tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), ip);
+			assertThat(r.getSource()).isEqualTo("TMAP");
+		}
+
+		// 7번째 IP: 전역 한도 소진 → FALLBACK (429 아님)
+		double uncachedRejBefore = cnt("tmap.uncached.rejected");
+		PedestrianRouteResponseDto fallback =
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "2.0.0.7");
+
+		assertThat(fallback.getSource()).isEqualTo("FALLBACK");
+		wireMock.verify(6, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		// 7번째 요청에서 전역 한도 초과로 uncachedRejected +1 (TooManyRequestsException이 아닌 FALLBACK)
+		assertThat(cnt("tmap.uncached.rejected") - uncachedRejBefore).isEqualTo(1.0);
 	}
 }
