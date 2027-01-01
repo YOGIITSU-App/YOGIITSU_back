@@ -8,8 +8,10 @@ import com.YOGIITSU.dto.ResponseDto.SnappedBuildingDto;
 import com.YOGIITSU.entity.Building;
 import com.YOGIITSU.entity.RouteCache;
 import com.YOGIITSU.exception.ErrorCode;
+import com.YOGIITSU.exception.auth.TooManyRequestsException;
 import com.YOGIITSU.exception.building.BuildingNotFoundException;
 import com.YOGIITSU.exception.system.SystemException;
+import com.YOGIITSU.security.AttemptLimiter;
 import com.YOGIITSU.repository.ApiQuotaRepository;
 import com.YOGIITSU.repository.BuildingRepository;
 import com.YOGIITSU.repository.RouteCacheRepository;
@@ -20,6 +22,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PostConstruct;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -50,6 +53,7 @@ public class TmapRouteService {
 	private final MeterRegistry meterRegistry;
 	private final ObjectMapper objectMapper;
 	private final Clock clock;
+	private final AttemptLimiter attemptLimiter;
 
 	private Counter tmapCallCount;
 	private Counter tmapCallError;
@@ -60,6 +64,8 @@ public class TmapRouteService {
 	private Counter outOfCampus;
 	private Counter uncachedRejected;
 	private Counter snappedCount;
+	private Counter ipRejected;
+	private Counter ipUnidentified;
 
 	@PostConstruct
 	void initMetrics() {
@@ -72,14 +78,18 @@ public class TmapRouteService {
 		outOfCampus      = Counter.builder("tmap.out.of.campus").register(meterRegistry);
 		uncachedRejected = Counter.builder("tmap.uncached.rejected").register(meterRegistry);
 		snappedCount     = Counter.builder("tmap.snapped.count").register(meterRegistry);
+		// IP 제한으로 거부된 건수 (tmap.uncached.rejected와 구분)
+		ipRejected       = Counter.builder("tmap.uncached.ip.rejected").register(meterRegistry);
+		// IP를 식별하지 못해 제한을 건너뛴 건수 — 지속적으로 증가하면 nginx 설정 확인 필요
+		ipUnidentified   = Counter.builder("tmap.uncached.ip.unidentified").register(meterRegistry);
 	}
 
-	public PedestrianRouteResponseDto getRoute(PedestrianRouteRequestDto req) {
+	public PedestrianRouteResponseDto getRoute(PedestrianRouteRequestDto req, String clientIp) {
 		Building endBuilding = buildingRepository.findById(req.getEndBuildingId())
 			.orElseThrow(() -> new BuildingNotFoundException(req.getEndBuildingId()));
 
 		if (req.getStartBuildingId() == null) {
-			return handleCurrentLocation(req.getStartLatitude(), req.getStartLongitude(), endBuilding);
+			return handleCurrentLocation(req.getStartLatitude(), req.getStartLongitude(), endBuilding, clientIp);
 		}
 
 		Building startBuilding = buildingRepository.findById(req.getStartBuildingId())
@@ -87,7 +97,7 @@ public class TmapRouteService {
 		return handleBuildingPair(startBuilding, endBuilding, false, null);
 	}
 
-	private PedestrianRouteResponseDto handleCurrentLocation(double lat, double lon, Building endBuilding) {
+	private PedestrianRouteResponseDto handleCurrentLocation(double lat, double lon, Building endBuilding, String clientIp) {
 		if (endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
 			log.error("도착 건물 좌표 누락: endId={}", endBuilding.getId());
 			throw new SystemException(ErrorCode.INTERNAL_SERVER_ERROR, "buildingId=" + endBuilding.getId());
@@ -125,7 +135,7 @@ public class TmapRouteService {
 			return handleBuildingPair(snappedBuilding, endBuilding, true, snappedDto);
 		}
 
-		return handleUncached(lon, lat, "현재위치", endBuilding);
+		return handleUncached(lon, lat, "현재위치", endBuilding, clientIp);
 	}
 
 	private PedestrianRouteResponseDto handleBuildingPair(Building startBuilding, Building endBuilding,
@@ -257,10 +267,25 @@ public class TmapRouteService {
 	}
 
 	private PedestrianRouteResponseDto handleUncached(double lon, double lat, String startName,
-													   Building endBuilding) {
+													   Building endBuilding, String clientIp) {
 		if (endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
 			log.error("도착 건물 좌표 누락: endId={}", endBuilding.getId());
 			throw new SystemException(ErrorCode.INTERNAL_SERVER_ERROR, "buildingId=" + endBuilding.getId());
+		}
+
+		// IP별 제한 (DB 한도 차감 전) — 일일 제한은 KST 자정이 아닌 최근 24시간 슬라이딩 윈도우
+		if (clientIp == null) {
+			ipUnidentified.increment();
+		} else {
+			boolean allowed = attemptLimiter.tryConsume(
+				"route-uncached:" + clientIp,
+				new AttemptLimiter.LimitRule(tmapProperties.getUncachedIpPerMinute(), Duration.ofMinutes(1)),
+				new AttemptLimiter.LimitRule(tmapProperties.getUncachedIpPerDay(), Duration.ofDays(1))
+			);
+			if (!allowed) {
+				ipRejected.increment();
+				throw new TooManyRequestsException("길찾기 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.");
+			}
 		}
 
 		LocalDate today = LocalDate.now(clock);
