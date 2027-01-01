@@ -3,7 +3,6 @@ package com.YOGIITSU.dto.RequestDto;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.NotNull;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -22,8 +21,15 @@ public class PedestrianRouteRequestDto {
 	@DecimalMax(value = "180.0", message = "경도는 180 이하여야 합니다.")
 	private Double startLongitude;
 
-	@NotNull(message = "도착 건물 ID는 필수입니다.")
 	private Long endBuildingId;
+
+	@DecimalMin(value = "-90.0", message = "위도는 -90 이상이어야 합니다.")
+	@DecimalMax(value = "90.0", message = "위도는 90 이하여야 합니다.")
+	private Double endLatitude;
+
+	@DecimalMin(value = "-180.0", message = "경도는 -180 이상이어야 합니다.")
+	@DecimalMax(value = "180.0", message = "경도는 180 이하여야 합니다.")
+	private Double endLongitude;
 
 	@AssertTrue(message = "현재위치 출발 시 위도·경도는 필수입니다.")
 	public boolean isCurrentLocationValid() {
@@ -31,5 +37,18 @@ public class PedestrianRouteRequestDto {
 			return startLatitude != null && startLongitude != null;
 		}
 		return true;
+	}
+
+	@AssertTrue(message = "도착 건물 ID가 없으면 도착 위도·경도는 필수입니다.")
+	public boolean isEndLocationValid() {
+		if (endBuildingId == null) {
+			return endLatitude != null && endLongitude != null;
+		}
+		return true;
+	}
+
+	@AssertTrue(message = "출발과 도착 중 하나 이상은 건물 ID가 필요합니다.")
+	public boolean isAtLeastOneBuildingProvided() {
+		return startBuildingId != null || endBuildingId != null;
 	}
 }

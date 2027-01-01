@@ -23,6 +23,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -208,6 +209,18 @@ class TmapRouteServiceIntegrationTest {
 		setField(dto, "endBuildingId",   endId);
 		setField(dto, "startLatitude",   lat);
 		setField(dto, "startLongitude",  lon);
+		return dto;
+	}
+
+	/** 건물 → 현재 위치 요청용 (startBuildingId, 도착 좌표) */
+	private static PedestrianRouteRequestDto buildDtoEndCoords(
+			Long startId, Double endLat, Double endLon)
+			throws ReflectiveOperationException {
+		PedestrianRouteRequestDto dto = new PedestrianRouteRequestDto();
+		setField(dto, "startBuildingId", startId);
+		setField(dto, "endBuildingId",   null);
+		setField(dto, "endLatitude",     endLat);
+		setField(dto, "endLongitude",    endLon);
 		return dto;
 	}
 
@@ -1243,5 +1256,136 @@ class TmapRouteServiceIntegrationTest {
 			.orElseThrow(() -> new AssertionError("expireAfterWrite 정책이 없음"))
 			.getExpiresAfter();
 		assertThat(ttl).isEqualTo(Duration.ofSeconds(30));
+	}
+
+	// ================================================================ #360 건물→현재위치 시나리오 ================================================================
+
+	@DisplayName("건물→현재위치_비캐시_TMAP요청본문_좌표이름검증")
+	@Test
+	void 건물_현재위치_비캐시_TMAP요청본문검증() throws Exception {
+		stubTmapOk(200);
+
+		tmapRouteService.getRoute(buildDtoEndCoords(buildingA.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+
+		// TMAP 요청 본문: startX/Y = 출발 건물(A동), endX/Y = 현재 위치, 이름도 올바른지 검증
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian"))
+			.withRequestBody(matchingJsonPath("$[?(@.startX == 127.05)]"))
+			.withRequestBody(matchingJsonPath("$[?(@.startY == 37.05)]"))
+			.withRequestBody(matchingJsonPath("$[?(@.endX == " + UNCACHED_LON + ")]"))
+			.withRequestBody(matchingJsonPath("$[?(@.endY == " + UNCACHED_LAT + ")]"))
+			.withRequestBody(matchingJsonPath("$[?(@.startName == 'A동')]"))
+			.withRequestBody(matchingJsonPath("$[?(@.endName == '현재위치')]"))
+		);
+	}
+
+	@DisplayName("건물→현재위치_스냅_건물쌍캐시사용_snappedBuilding도착쪽확인")
+	@Test
+	void 건물_현재위치_스냅_건물쌍캐시사용() throws Exception {
+		stubTmapOk(300);
+
+		double snappedBefore = cnt("tmap.snapped.count");
+		double callBefore    = cnt("tmap.call.count");
+
+		// buildingB 출발, buildingA(37.05, 127.05)에서 ~1m 거리를 도착 현재 위치로
+		// → snap 발생, snappedBuilding = buildingA (도착 쪽)
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDtoEndCoords(buildingB.getId(), 37.05001, 127.05001), "1.2.3.4");
+
+		assertThat(result.getSnapped()).isTrue();
+		assertThat(result.getSnappedBuilding()).isNotNull();
+		assertThat(result.getSnappedBuilding().getId()).isEqualTo(buildingA.getId());
+		assertThat(result.getSource()).isEqualTo("TMAP");
+
+		assertThat(cnt("tmap.snapped.count") - snappedBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.count")    - callBefore).isEqualTo(1.0);
+
+		// handleBuildingPair 경유 → 건물 쌍 캐시(B→A)에 저장됐는지 확인
+		String cacheKey = buildingB.getId() + ":" + buildingA.getId();
+		assertThat(getL1(cacheKey)).isNotNull();
+	}
+
+	@DisplayName("건물→현재위치_캠퍼스밖_FALLBACK_LineString좌표순서확인")
+	@Test
+	void 건물_현재위치_캠퍼스밖_FALLBACK() throws Exception {
+		double outBefore      = cnt("tmap.out.of.campus");
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		// buildingA 출발, 캠퍼스 밖(0.0, 0.0) 도착 현재 위치
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDtoEndCoords(buildingA.getId(), 0.0, 0.0), "1.2.3.4");
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		assertThat(cnt("tmap.out.of.campus")  - outBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+
+		// LineString 좌표: 출발(buildingA 경도·위도) → 도착(현재위치 0.0, 0.0)
+		@SuppressWarnings("unchecked")
+		Map<String, Object> lineStringFeature = result.getFeatures().stream()
+			.filter(f -> "LineString".equals(((java.util.Map<?, ?>) f.get("geometry")).get("type")))
+			.findFirst().orElseThrow();
+		@SuppressWarnings("unchecked")
+		List<List<Double>> coords = (List<List<Double>>)
+			((java.util.Map<?, ?>) lineStringFeature.get("geometry")).get("coordinates");
+
+		assertThat(coords.get(0).get(0)).isEqualTo(127.05); // 출발 경도 = buildingA.longitude
+		assertThat(coords.get(0).get(1)).isEqualTo(37.05);  // 출발 위도 = buildingA.latitude
+		assertThat(coords.get(1).get(0)).isEqualTo(0.0);    // 도착 경도 = 현재위치
+		assertThat(coords.get(1).get(1)).isEqualTo(0.0);    // 도착 위도 = 현재위치
+	}
+
+	@DisplayName("건물→현재위치_스냅건물이_출발건물과_동일시_FALLBACK")
+	@Test
+	void 건물_현재위치_스냅건물이_출발건물과_동일시_FALLBACK() throws Exception {
+		double fallbackBefore = cnt("tmap.fallback.count");
+
+		// buildingA 출발, buildingA(37.05, 127.05)에서 ~1m 거리를 도착 현재 위치
+		// → snap 발생 → snappedBuilding = buildingA = 출발 건물 → FALLBACK
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDtoEndCoords(buildingA.getId(), 37.05001, 127.05001), "1.2.3.4");
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+		assertThat(cnt("tmap.fallback.count") - fallbackBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("건물→현재위치_현재위치출발과_IP제한_공유")
+	@Test
+	void 건물_현재위치_현재위치출발과_IP제한_공유() throws Exception {
+		stubTmapOk(200);
+
+		// 현재 위치 출발로 분당 제한(2) 소진
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+		tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
+
+		// 건물 → 현재 위치로 같은 IP 제한 초과 → 429
+		assertThatThrownBy(() ->
+			tmapRouteService.getRoute(buildDtoEndCoords(buildingA.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4"))
+			.isInstanceOf(TooManyRequestsException.class);
+
+		wireMock.verify(2, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+	}
+
+	@DisplayName("건물→현재위치_전역비캐시한도소진시_FALLBACK")
+	@Test
+	void 건물_현재위치_전역비캐시한도소진시_FALLBACK() throws Exception {
+		stubTmapOk(200);
+
+		// 서로 다른 IP 6개가 각 1건씩 → 전역 uncached_used = 6 = uncached-limit
+		String[] ips = {"2.0.0.1", "2.0.0.2", "2.0.0.3", "2.0.0.4", "2.0.0.5", "2.0.0.6"};
+		for (String ip : ips) {
+			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), ip);
+		}
+
+		double uncachedRejBefore = cnt("tmap.uncached.rejected");
+
+		// 건물 → 현재 위치 요청 → 전역 한도 소진 → FALLBACK (429 아님)
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDtoEndCoords(buildingA.getId(), UNCACHED_LAT, UNCACHED_LON), "2.0.0.7");
+
+		assertThat(result.getSource()).isEqualTo("FALLBACK");
+		wireMock.verify(6, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+		assertThat(cnt("tmap.uncached.rejected") - uncachedRejBefore).isEqualTo(1.0);
 	}
 }

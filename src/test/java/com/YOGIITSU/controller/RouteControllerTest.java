@@ -142,6 +142,70 @@ class RouteControllerTest {
 		assertThat(ipCaptor.getValue()).isNull();
 	}
 
+	@DisplayName("건물→현재위치_요청_200")
+	@Test
+	void 건물_현재위치_요청_200() throws Exception {
+		PedestrianRouteResponseDto response = PedestrianRouteResponseDto.builder()
+			.source("TMAP").travelTime(120).features(List.of()).snapped(false).build();
+		when(tmapRouteService.getRoute(any(), any())).thenReturn(response);
+
+		mockMvc.perform(post("/route/pedestrian")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"startBuildingId": 1, "endLatitude": 37.05, "endLongitude": 127.05}
+					"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.source").value("TMAP"));
+	}
+
+	@DisplayName("건물→현재위치_도착정보없음_400")
+	@Test
+	void 건물_현재위치_도착정보없음_400() throws Exception {
+		// startBuildingId만 있고 endBuildingId·endLatitude·endLongitude 모두 없음 → isEndLocationValid 위반 → 400
+		mockMvc.perform(post("/route/pedestrian")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"startBuildingId": 1}
+					"""))
+			.andExpect(status().isBadRequest());
+	}
+
+	@DisplayName("건물→현재위치_도착좌표하나만_400")
+	@Test
+	void 건물_현재위치_도착좌표하나만_400() throws Exception {
+		// endLatitude만 있고 endLongitude 없음 → isEndLocationValid 위반 → 400
+		mockMvc.perform(post("/route/pedestrian")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"startBuildingId": 1, "endLatitude": 37.05}
+					"""))
+			.andExpect(status().isBadRequest());
+	}
+
+	@DisplayName("건물→현재위치_도착위도범위초과_400")
+	@Test
+	void 건물_현재위치_도착위도범위초과_400() throws Exception {
+		// @DecimalMax("90.0") 위반: endLatitude = 91.0 → 400
+		mockMvc.perform(post("/route/pedestrian")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"startBuildingId": 1, "endLatitude": 91.0, "endLongitude": 127.05}
+					"""))
+			.andExpect(status().isBadRequest());
+	}
+
+	@DisplayName("출발도착모두좌표_400")
+	@Test
+	void 출발도착모두좌표_400() throws Exception {
+		// startBuildingId·endBuildingId 모두 없음 → isAtLeastOneBuildingProvided 위반 → 400
+		mockMvc.perform(post("/route/pedestrian")
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"startLatitude": 37.05, "startLongitude": 127.05, "endLatitude": 37.06, "endLongitude": 127.06}
+					"""))
+			.andExpect(status().isBadRequest());
+	}
+
 	@DisplayName("경로조회_IP제한_초과_429반환")
 	@Test
 	void 경로조회_IP제한_초과_429반환() throws Exception {
