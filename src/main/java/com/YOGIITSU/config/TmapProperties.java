@@ -20,6 +20,8 @@ public class TmapProperties {
 	private String baseUrl;
 	private int dailyLimit;
 	private int uncachedLimit;
+	private int uncachedIpPerMinute;
+	private int uncachedIpPerDay;
 	private double snapThresholdMeters;
 	private Campus campus = new Campus();
 
