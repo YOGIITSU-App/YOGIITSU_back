@@ -167,12 +167,17 @@ class AttemptLimiterTest {
 	@Test
 	@DisplayName("tryConsume_cleanup_동시실행_경쟁조건_없음")
 	void tryConsume_cleanup_동시실행_경쟁조건_없음() throws Exception {
-		// 반복마다 새 키를 사용해 cleanup이 빈 deque를 제거하는 타이밍과 tryConsume이 겹치도록 유도
+		// 반복마다 새 키를 사용해 cleanup이 만료 기록을 실제로 삭제하는 경로와 tryConsume이 겹치도록 유도
 		for (int iter = 0; iter < 50; iter++) {
 			MutableClock clock = new MutableClock();
 			AttemptLimiter limiter = new AttemptLimiter(clock);
 			String key = "k-" + iter;
 			int limit = 1;
+
+			// 스레드 시작 전: 같은 키로 1건 기록 후 25시간 이동
+			// → cleanup이 만료된 기록(보관 기간 1일 초과)을 실제로 삭제하는 경로를 실행
+			limiter.record(key);
+			clock.advance(Duration.ofHours(25));
 
 			CountDownLatch ready = new CountDownLatch(3);
 			CountDownLatch start = new CountDownLatch(1);
@@ -190,7 +195,7 @@ class AttemptLimiterTest {
 					}
 				}));
 			}
-			// 1개 스레드가 동시에 cleanup 실행
+			// 1개 스레드가 동시에 cleanup 실행 (만료된 기록 삭제)
 			futures.add(pool.submit(() -> {
 				ready.countDown();
 				try { start.await(); } catch (InterruptedException ignored) {}
@@ -205,6 +210,8 @@ class AttemptLimiterTest {
 
 			// limit=1 이므로 성공은 정확히 1건 (경쟁 조건 없으면 2건 성공 불가)
 			assertEquals(limit, success.get(), "iter=" + iter + "에서 성공 건수가 limit을 초과");
+			assertTrue(limiter.isLimited(key, 1, Duration.ofMinutes(1)),
+				"iter=" + iter + "에서 성공 기록이 남아 있지 않음");
 		}
 	}
 
