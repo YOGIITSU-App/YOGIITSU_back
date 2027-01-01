@@ -172,6 +172,7 @@ class TmapRouteServiceIntegrationTest {
 		apiQuotaRepository.deleteAll();
 		buildingRepository.deleteAll();
 		clearL1Cache();
+		clearFailureCache();
 		wireMock.resetAll();
 		clock.reset(Instant.parse("2026-01-15T01:00:00Z"));
 
@@ -190,6 +191,11 @@ class TmapRouteServiceIntegrationTest {
 
 	private void clearL1Cache() {
 		var cache = cacheManager.getCache(CacheConfig.ROUTE_CACHE);
+		if (cache != null) cache.clear();
+	}
+
+	private void clearFailureCache() {
+		var cache = cacheManager.getCache(CacheConfig.ROUTE_FAILURE_CACHE);
 		if (cache != null) cache.clear();
 	}
 
@@ -1023,5 +1029,219 @@ class TmapRouteServiceIntegrationTest {
 
 		// 7번째 요청에서 전역 한도 초과로 uncachedRejected +1 (TooManyRequestsException이 아닌 FALLBACK)
 		assertThat(cnt("tmap.uncached.rejected") - uncachedRejBefore).isEqualTo(1.0);
+	}
+
+	// ================================================================ #351 실패 표시 캐시 시나리오 ================================================================
+
+	/**
+	 * TMAP 장애 시 동시 요청이 실패 결과를 공유해 호출과 한도 차감이 1회인지 검증
+	 */
+	@DisplayName("TMAP장애_동시10개요청_TMAP1회호출")
+	@Test
+	void TMAP장애_동시10개요청_TMAP1회호출() throws Exception {
+		// 500 + 300ms 지연
+		wireMock.stubFor(post(urlPathEqualTo("/tmap/routes/pedestrian"))
+			.willReturn(aResponse().withStatus(500).withFixedDelay(300)));
+
+		double callBefore       = cnt("tmap.call.count");
+		double suppressedBefore = cnt("tmap.call.suppressed");
+
+		ExecutorService pool = Executors.newFixedThreadPool(10);
+		List<Future<PedestrianRouteResponseDto>> futures = new ArrayList<>();
+		for (int i = 0; i < 10; i++) {
+			futures.add(pool.submit(() ->
+				tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4")));
+		}
+		pool.shutdown();
+
+		List<PedestrianRouteResponseDto> results = new ArrayList<>();
+		for (var f : futures) results.add(f.get(30, TimeUnit.SECONDS));
+
+		assertThat(wireMock.getAllServeEvents()).hasSize(1);
+		assertThat(cnt("tmap.call.count")      - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.suppressed") - suppressedBefore).isEqualTo(9.0);
+		assertThat(results).allSatisfy(r -> assertThat(r.getSource()).isEqualTo("FALLBACK"));
+
+		// api_quota.used 1건만 차감
+		LocalDate today = LocalDate.now(clock);
+		ApiQuota quota = apiQuotaRepository.findById(today).orElseThrow();
+		assertThat(quota.getUsed()).isEqualTo(1);
+	}
+
+	@DisplayName("TMAP장애_stale있을때_동시10개요청_CACHE반환")
+	@Test
+	void TMAP장애_stale있을때_동시10개요청_CACHE반환() throws Exception {
+		insertExpiredL2Cache(VALID_CACHED_JSON);
+		wireMock.stubFor(post(urlPathEqualTo("/tmap/routes/pedestrian"))
+			.willReturn(aResponse().withStatus(500).withFixedDelay(300)));
+
+		double callBefore       = cnt("tmap.call.count");
+		double suppressedBefore = cnt("tmap.call.suppressed");
+		double staleBefore      = cnt("tmap.cache.stale");
+
+		ExecutorService pool = Executors.newFixedThreadPool(10);
+		List<Future<PedestrianRouteResponseDto>> futures = new ArrayList<>();
+		for (int i = 0; i < 10; i++) {
+			futures.add(pool.submit(() ->
+				tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4")));
+		}
+		pool.shutdown();
+
+		List<PedestrianRouteResponseDto> results = new ArrayList<>();
+		for (var f : futures) results.add(f.get(30, TimeUnit.SECONDS));
+
+		// 1회 TMAP 호출(실패), 나머지 9건은 실패 표시로 차단
+		assertThat(wireMock.getAllServeEvents()).hasSize(1);
+		assertThat(cnt("tmap.call.count")      - callBefore).isEqualTo(1.0);
+		assertThat(cnt("tmap.call.suppressed") - suppressedBefore).isEqualTo(9.0);
+		// 10개 모두 stale 캐시를 반환 (source="CACHE", travelTime=999)
+		assertThat(results).allSatisfy(r -> assertThat(r.getSource()).isEqualTo("CACHE"));
+		assertThat(results).allSatisfy(r -> assertThat(r.getTravelTime()).isEqualTo(999));
+		assertThat(cnt("tmap.cache.stale") - staleBefore).isEqualTo(10.0);
+	}
+
+	@DisplayName("TMAP장애_실패직후_재요청_TMAP미호출")
+	@Test
+	void TMAP장애_실패직후_재요청_TMAP미호출() throws Exception {
+		stubTmapStatus(500);
+
+		// 1번째 요청: TMAP 호출 실패, 실패 표시 저장
+		PedestrianRouteResponseDto first =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+		assertThat(first.getSource()).isEqualTo("FALLBACK");
+
+		clearL1Cache();
+
+		double callBefore       = cnt("tmap.call.count");
+		double suppressedBefore = cnt("tmap.call.suppressed");
+
+		// 2번째 요청: 실패 표시로 차단 — TMAP 미호출
+		PedestrianRouteResponseDto second =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+		assertThat(second.getSource()).isEqualTo("FALLBACK");
+
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+		assertThat(cnt("tmap.call.count")      - callBefore).isEqualTo(0.0);
+		assertThat(cnt("tmap.call.suppressed") - suppressedBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("TMAP장애_실패표시_만료후_TMAP재호출")
+	@Test
+	void TMAP장애_실패표시_만료후_TMAP재호출() throws Exception {
+		stubTmapStatus(500);
+
+		// 실패 표시 저장
+		tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+
+		// 실패 표시 만료 시뮬레이션(캐시 직접 초기화) + TMAP 복구
+		clearFailureCache();
+		clearL1Cache();
+		wireMock.resetAll();
+		stubTmapOk(300);
+
+		double callBefore = cnt("tmap.call.count");
+
+		// 2번째 요청: 실패 표시 없음 → TMAP 정상 호출
+		PedestrianRouteResponseDto result =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+		assertThat(result.getSource()).isEqualTo("TMAP");
+		assertThat(result.getTravelTime()).isEqualTo(300);
+		assertThat(cnt("tmap.call.count") - callBefore).isEqualTo(1.0);
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+	}
+
+	@DisplayName("TMAP장애_다른건물쌍_정상호출")
+	@Test
+	void TMAP장애_다른건물쌍_정상호출() throws Exception {
+		Building buildingC = buildingRepository.save(
+			Building.builder().name("C동").latitude(37.07).longitude(127.07).build());
+		Building buildingD = buildingRepository.save(
+			Building.builder().name("D동").latitude(37.08).longitude(127.08).build());
+
+		stubTmapStatus(500);
+
+		// A→B 실패 → 실패 표시 저장
+		PedestrianRouteResponseDto ab =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+		assertThat(ab.getSource()).isEqualTo("FALLBACK");
+
+		// C→D: 다른 키 → 실패 표시 없음 → TMAP 정상 호출
+		wireMock.resetAll();
+		stubTmapOk(200);
+
+		double callBefore = cnt("tmap.call.count");
+		PedestrianRouteResponseDto cd =
+			tmapRouteService.getRoute(buildDto(buildingC.getId(), buildingD.getId(), null, null), "1.2.3.4");
+		assertThat(cd.getSource()).isEqualTo("TMAP");
+		assertThat(cnt("tmap.call.count") - callBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("TMAP장애_features없음_실패표시저장")
+	@Test
+	void TMAP장애_features없음_실패표시저장() throws Exception {
+		stubTmapEmptyFeatures();
+
+		// 1번째 요청: features 없음 → 검증 실패 → 실패 표시 저장
+		PedestrianRouteResponseDto first =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+		assertThat(first.getSource()).isEqualTo("FALLBACK");
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		clearL1Cache();
+
+		double suppressedBefore = cnt("tmap.call.suppressed");
+
+		// 2번째 요청: 실패 표시로 차단 — WireMock 여전히 1회
+		PedestrianRouteResponseDto second =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+		assertThat(second.getSource()).isEqualTo("FALLBACK");
+
+		wireMock.verify(1, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+		assertThat(cnt("tmap.call.suppressed") - suppressedBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("한도소진_실패표시_저장안됨")
+	@Test
+	void 한도소진_실패표시_저장안됨() throws Exception {
+		// 한도 소진
+		LocalDate today = LocalDate.now(clock);
+		apiQuotaRepository.save(ApiQuota.builder()
+			.quotaDate(today).used(10).uncachedUsed(0).limitCount(10).uncachedLimit(6).build());
+
+		// 1번째 요청: 한도 소진 → FALLBACK, TMAP 미호출
+		PedestrianRouteResponseDto first =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+		assertThat(first.getSource()).isEqualTo("FALLBACK");
+		wireMock.verify(0, postRequestedFor(urlPathEqualTo("/tmap/routes/pedestrian")));
+
+		// 실패 표시 캐시 비어 있음 (한도 소진은 실패 표시로 저장 안 함)
+		String cacheKey = buildingA.getId() + ":" + buildingB.getId();
+		CaffeineCache failureCache = (CaffeineCache) cacheManager.getCache(CacheConfig.ROUTE_FAILURE_CACHE);
+		assertThat(failureCache.getNativeCache().getIfPresent(cacheKey)).isNull();
+
+		// 다음 날로 이동해 한도 초기화
+		clock.advance(Duration.ofDays(1));
+		clearL1Cache();
+		stubTmapOk(300);
+
+		double callBefore = cnt("tmap.call.count");
+
+		// 2번째 요청: 실패 표시 없음 → 한도 초기화 후 TMAP 정상 호출
+		PedestrianRouteResponseDto second =
+			tmapRouteService.getRoute(buildDto(buildingA.getId(), buildingB.getId(), null, null), "1.2.3.4");
+		assertThat(second.getSource()).isEqualTo("TMAP");
+		assertThat(cnt("tmap.call.count") - callBefore).isEqualTo(1.0);
+	}
+
+	@DisplayName("실패표시캐시_TTL_30초_검증")
+	@Test
+	void 실패표시캐시_TTL_30초_검증() {
+		CaffeineCache failureCache = (CaffeineCache) cacheManager.getCache(CacheConfig.ROUTE_FAILURE_CACHE);
+		assertThat(failureCache).isNotNull();
+		var nativeCache = failureCache.getNativeCache();
+		Duration ttl = nativeCache.policy().expireAfterWrite()
+			.orElseThrow(() -> new AssertionError("expireAfterWrite 정책이 없음"))
+			.getExpiresAfter();
+		assertThat(ttl).isEqualTo(Duration.ofSeconds(30));
 	}
 }
