@@ -788,8 +788,11 @@ class TmapRouteServiceIntegrationTest {
 		for (int i = 0; i < 2; i++) {
 			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
 		}
+		// 두 번째 묶음(3~4번째) 종료 후 분당 윈도우 초기화
+		// → 분당 기록 0건, 일일 기록 4건(= 일일 한도)만 남은 상태에서 5번째 차단을 검증
+		clock.advance(Duration.ofSeconds(61));
 
-		// 5번째 → 일일 제한 초과 → 429
+		// 5번째 → 분당 제한은 풀렸으나 일일 제한 초과 → 429
 		assertThatThrownBy(() ->
 			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4"))
 			.isInstanceOf(TooManyRequestsException.class);
@@ -832,8 +835,11 @@ class TmapRouteServiceIntegrationTest {
 		for (int i = 0; i < 2; i++) {
 			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4");
 		}
+		// 두 번째 묶음(3~4번째) 종료 후 분당 윈도우 초기화
+		// → 분당 기록 0건, 일일 기록 4건(= 일일 한도)만 남은 상태에서 5번째 차단을 검증
+		clock.advance(Duration.ofSeconds(61));
 
-		// IP-A 5번째 → 429
+		// IP-A 5번째 → 분당 제한은 풀렸으나 일일 제한 초과 → 429
 		assertThatThrownBy(() ->
 			tmapRouteService.getRoute(buildDto(null, buildingB.getId(), UNCACHED_LAT, UNCACHED_LON), "1.2.3.4"))
 			.isInstanceOf(TooManyRequestsException.class);
