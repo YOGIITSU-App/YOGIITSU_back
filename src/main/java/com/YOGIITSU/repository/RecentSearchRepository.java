@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 @Repository
@@ -35,5 +36,8 @@ public interface RecentSearchRepository extends JpaRepository<RecentSearch, Long
 	List<RecentSearch> findByMemberAndBuildingIdOrderBySearchedAtDesc(Member member, Long buildingId);
 
 	// 30일 이전의 검색어 삭제
-	int deleteBySearchedAtBefore(LocalDateTime threshold);
+	@Modifying
+	@Transactional
+	@Query("DELETE FROM RecentSearch rs WHERE rs.searchedAt < :threshold")
+	int deleteBySearchedAtBefore(@Param("threshold") LocalDateTime threshold);
 }
