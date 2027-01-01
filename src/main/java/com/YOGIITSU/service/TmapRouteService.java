@@ -87,35 +87,62 @@ public class TmapRouteService {
 		suppressedCount  = Counter.builder("tmap.call.suppressed").register(meterRegistry);
 	}
 
-	public PedestrianRouteResponseDto getRoute(PedestrianRouteRequestDto req, String clientIp) {
-		Building endBuilding = buildingRepository.findById(req.getEndBuildingId())
-			.orElseThrow(() -> new BuildingNotFoundException(req.getEndBuildingId()));
+	/** TMAP 비캐시 흐름에서 출발·도착 좌표와 이름을 묶어 전달하는 값 객체 */
+	private record RoutePoint(double lon, double lat, String name) {}
 
+	public PedestrianRouteResponseDto getRoute(PedestrianRouteRequestDto req, String clientIp) {
 		if (req.getStartBuildingId() == null) {
-			return handleCurrentLocation(req.getStartLatitude(), req.getStartLongitude(), endBuilding, clientIp);
+			// 현재 위치 출발
+			Building endBuilding = buildingRepository.findById(req.getEndBuildingId())
+				.orElseThrow(() -> new BuildingNotFoundException(req.getEndBuildingId()));
+			return handleCurrentLocation(req.getStartLatitude(), req.getStartLongitude(), endBuilding, true, clientIp);
 		}
 
+		if (req.getEndBuildingId() == null) {
+			// 현재 위치 도착
+			Building startBuilding = buildingRepository.findById(req.getStartBuildingId())
+				.orElseThrow(() -> new BuildingNotFoundException(req.getStartBuildingId()));
+			return handleCurrentLocation(req.getEndLatitude(), req.getEndLongitude(), startBuilding, false, clientIp);
+		}
+
+		// 건물 → 건물
 		Building startBuilding = buildingRepository.findById(req.getStartBuildingId())
 			.orElseThrow(() -> new BuildingNotFoundException(req.getStartBuildingId()));
+		Building endBuilding = buildingRepository.findById(req.getEndBuildingId())
+			.orElseThrow(() -> new BuildingNotFoundException(req.getEndBuildingId()));
 		return handleBuildingPair(startBuilding, endBuilding, false, null);
 	}
 
-	private PedestrianRouteResponseDto handleCurrentLocation(double lat, double lon, Building endBuilding, String clientIp) {
-		if (endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
-			log.error("도착 건물 좌표 누락: endId={}", endBuilding.getId());
-			throw new SystemException(ErrorCode.INTERNAL_SERVER_ERROR, "buildingId=" + endBuilding.getId());
+	/**
+	 * 현재 위치(출발 또는 도착)가 포함된 경로를 처리한다.
+	 *
+	 * @param currentLat    현재 위치 위도
+	 * @param currentLon    현재 위치 경도
+	 * @param fixedBuilding 현재 위치의 반대편 건물 (출발 또는 도착)
+	 * @param currentIsStart true=현재위치 출발, false=현재위치 도착
+	 */
+	private PedestrianRouteResponseDto handleCurrentLocation(
+		double currentLat, double currentLon, Building fixedBuilding, boolean currentIsStart, String clientIp) {
+
+		if (fixedBuilding.getLatitude() == null || fixedBuilding.getLongitude() == null) {
+			log.error("건물 좌표 누락: id={}", fixedBuilding.getId());
+			throw new SystemException(ErrorCode.INTERNAL_SERVER_ERROR, "buildingId=" + fixedBuilding.getId());
 		}
 
-		if (!isInsideCampus(lat, lon)) {
+		RoutePoint currentPt = new RoutePoint(currentLon, currentLat, "현재위치");
+		RoutePoint fixedPt   = new RoutePoint(fixedBuilding.getLongitude(), fixedBuilding.getLatitude(), fixedBuilding.getName());
+		RoutePoint startPt   = currentIsStart ? currentPt : fixedPt;
+		RoutePoint endPt     = currentIsStart ? fixedPt   : currentPt;
+
+		if (!isInsideCampus(currentLat, currentLon)) {
 			outOfCampus.increment();
 			fallbackCount.increment();
-			return buildFallback(lon, lat, "현재위치",
-				endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName(),
-				false, null);
+			return buildFallback(startPt.lon(), startPt.lat(), startPt.name(),
+				endPt.lon(), endPt.lat(), endPt.name(), false, null);
 		}
 
 		Optional<Building> nearest = buildingLookupService.findNearestWithinThreshold(
-			lat, lon, tmapProperties.getSnapThresholdMeters());
+			currentLat, currentLon, tmapProperties.getSnapThresholdMeters());
 
 		if (nearest.isPresent()) {
 			Building snappedBuilding = nearest.get();
@@ -128,17 +155,18 @@ public class TmapRouteService {
 				.longitude(snappedBuilding.getLongitude())
 				.build();
 
-			if (snappedBuilding.getId().equals(endBuilding.getId())) {
+			if (snappedBuilding.getId().equals(fixedBuilding.getId())) {
 				fallbackCount.increment();
-				return buildFallback(lon, lat, "현재위치",
-					endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName(),
-					true, snappedDto);
+				return buildFallback(startPt.lon(), startPt.lat(), startPt.name(),
+					endPt.lon(), endPt.lat(), endPt.name(), true, snappedDto);
 			}
 
-			return handleBuildingPair(snappedBuilding, endBuilding, true, snappedDto);
+			Building pairStart = currentIsStart ? snappedBuilding : fixedBuilding;
+			Building pairEnd   = currentIsStart ? fixedBuilding   : snappedBuilding;
+			return handleBuildingPair(pairStart, pairEnd, true, snappedDto);
 		}
 
-		return handleUncached(lon, lat, "현재위치", endBuilding, clientIp);
+		return handleUncached(startPt, endPt, clientIp);
 	}
 
 	private PedestrianRouteResponseDto handleBuildingPair(Building startBuilding, Building endBuilding,
@@ -284,13 +312,7 @@ public class TmapRouteService {
 			snapped, snappedDto);
 	}
 
-	private PedestrianRouteResponseDto handleUncached(double lon, double lat, String startName,
-													   Building endBuilding, String clientIp) {
-		if (endBuilding.getLatitude() == null || endBuilding.getLongitude() == null) {
-			log.error("도착 건물 좌표 누락: endId={}", endBuilding.getId());
-			throw new SystemException(ErrorCode.INTERNAL_SERVER_ERROR, "buildingId=" + endBuilding.getId());
-		}
-
+	private PedestrianRouteResponseDto handleUncached(RoutePoint start, RoutePoint end, String clientIp) {
 		// IP별 제한 (DB 한도 차감 전) — 일일 제한은 KST 자정이 아닌 최근 24시간 슬라이딩 윈도우
 		if (clientIp == null) {
 			ipUnidentified.increment();
@@ -314,46 +336,39 @@ public class TmapRouteService {
 			if (apiQuotaRepository.tryConsumeUncached(today) == 0) {
 				uncachedRejected.increment();
 				fallbackCount.increment();
-				return buildFallback(lon, lat, startName,
-					endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName(),
-					false, null);
+				return buildFallback(start.lon(), start.lat(), start.name(),
+					end.lon(), end.lat(), end.name(), false, null);
 			}
 		} catch (Exception e) {
 			log.error("비캐시 흐름 한도 차감 실패: today={}", today, e);
 			fallbackCount.increment();
-			return buildFallback(lon, lat, startName,
-				endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName(),
-				false, null);
+			return buildFallback(start.lon(), start.lat(), start.name(),
+				end.lon(), end.lat(), end.name(), false, null);
 		}
 
 		// 한도 차감과 기준을 맞추기 위해 호출 시도 시점에 카운트
 		tmapCallCount.increment();
-		String json = callTmap(lon, lat, startName,
-			endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName());
+		String json = callTmap(start.lon(), start.lat(), start.name(), end.lon(), end.lat(), end.name());
 
 		if (json == null) {
 			fallbackCount.increment();
-			return buildFallback(lon, lat, startName,
-				endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName(),
-				false, null);
+			return buildFallback(start.lon(), start.lat(), start.name(),
+				end.lon(), end.lat(), end.name(), false, null);
 		}
 
 		if (!validateTmapResponse(json)) {
-			log.error("TMAP 응답 검증 실패 (features 없음): startName={}, endName={}",
-				startName, endBuilding.getName());
+			log.error("TMAP 응답 검증 실패 (features 없음): startName={}, endName={}", start.name(), end.name());
 			tmapCallError.increment();
 			fallbackCount.increment();
-			return buildFallback(lon, lat, startName,
-				endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName(),
-				false, null);
+			return buildFallback(start.lon(), start.lat(), start.name(),
+				end.lon(), end.lat(), end.name(), false, null);
 		}
 
 		PedestrianRouteResponseDto result = parseAndBuild(json, "TMAP", false, null);
 		if (result != null) return result;
 		fallbackCount.increment();
-		return buildFallback(lon, lat, startName,
-			endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName(),
-			false, null);
+		return buildFallback(start.lon(), start.lat(), start.name(),
+			end.lon(), end.lat(), end.name(), false, null);
 	}
 
 	private String callTmap(double startX, double startY, String startName,

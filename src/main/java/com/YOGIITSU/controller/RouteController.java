@@ -23,7 +23,16 @@ public class RouteController {
 
 	private final TmapRouteService tmapRouteService;
 
-	@Operation(summary = "보행자 경로 조회")
+	@Operation(
+		summary = "보행자 경로 조회",
+		description = """
+			세 가지 요청 형식을 지원합니다.
+			- 건물 → 건물: {startBuildingId, endBuildingId}
+			- 현재 위치 → 건물: {startLatitude, startLongitude, endBuildingId}
+			- 건물 → 현재 위치: {startBuildingId, endLatitude, endLongitude}
+			건물 ID가 있으면 같은 쪽 좌표는 무시합니다.
+			"""
+	)
 	@PostMapping("/pedestrian")
 	public ResponseEntity<PedestrianRouteResponseDto> getPedestrianRoute(
 		@Valid @RequestBody PedestrianRouteRequestDto request,
