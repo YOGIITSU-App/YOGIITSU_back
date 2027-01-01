@@ -120,6 +120,8 @@ tmap:
   base-url: https://apis.openapi.sk.com
   daily-limit: 900
   uncached-limit: 200
+  uncached-ip-per-minute: 10
+  uncached-ip-per-day: 60
   snap-threshold-meters: 50
   campus:
     # 건물 좌표 범위 + 사방 약 500m 여유
