@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -141,7 +143,7 @@ class AttemptLimiterTest {
 		CountDownLatch start = new CountDownLatch(1);
 		AtomicInteger success = new AtomicInteger(0);
 		ExecutorService pool = Executors.newFixedThreadPool(threads);
-		List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+		List<Future<?>> futures = new ArrayList<>();
 
 		for (int i = 0; i < threads; i++) {
 			futures.add(pool.submit(() -> {
@@ -156,9 +158,54 @@ class AttemptLimiterTest {
 		ready.await();
 		start.countDown();
 		pool.shutdown();
-		pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+		pool.awaitTermination(5, TimeUnit.SECONDS);
+		for (Future<?> f : futures) f.get(5, TimeUnit.SECONDS);
 
 		assertEquals(limit, success.get());
+	}
+
+	@Test
+	@DisplayName("tryConsume_cleanup_동시실행_경쟁조건_없음")
+	void tryConsume_cleanup_동시실행_경쟁조건_없음() throws Exception {
+		// 반복마다 새 키를 사용해 cleanup이 빈 deque를 제거하는 타이밍과 tryConsume이 겹치도록 유도
+		for (int iter = 0; iter < 50; iter++) {
+			MutableClock clock = new MutableClock();
+			AttemptLimiter limiter = new AttemptLimiter(clock);
+			String key = "k-" + iter;
+			int limit = 1;
+
+			CountDownLatch ready = new CountDownLatch(3);
+			CountDownLatch start = new CountDownLatch(1);
+			AtomicInteger success = new AtomicInteger(0);
+			ExecutorService pool = Executors.newFixedThreadPool(3);
+			List<Future<?>> futures = new ArrayList<>();
+
+			// 2개 스레드가 동시에 tryConsume 시도
+			for (int t = 0; t < 2; t++) {
+				futures.add(pool.submit(() -> {
+					ready.countDown();
+					try { start.await(); } catch (InterruptedException ignored) {}
+					if (limiter.tryConsume(key, new AttemptLimiter.LimitRule(limit, Duration.ofMinutes(1)))) {
+						success.incrementAndGet();
+					}
+				}));
+			}
+			// 1개 스레드가 동시에 cleanup 실행
+			futures.add(pool.submit(() -> {
+				ready.countDown();
+				try { start.await(); } catch (InterruptedException ignored) {}
+				limiter.cleanup();
+			}));
+
+			ready.await();
+			start.countDown();
+			pool.shutdown();
+			pool.awaitTermination(5, TimeUnit.SECONDS);
+			for (Future<?> f : futures) f.get(5, TimeUnit.SECONDS);
+
+			// limit=1 이므로 성공은 정확히 1건 (경쟁 조건 없으면 2건 성공 불가)
+			assertEquals(limit, success.get(), "iter=" + iter + "에서 성공 건수가 limit을 초과");
+		}
 	}
 
 	@Test
