@@ -66,6 +66,7 @@ public class TmapRouteService {
 	private Counter snappedCount;
 	private Counter ipRejected;
 	private Counter ipUnidentified;
+	private Counter suppressedCount;
 
 	@PostConstruct
 	void initMetrics() {
@@ -82,6 +83,8 @@ public class TmapRouteService {
 		ipRejected       = Counter.builder("tmap.uncached.ip.rejected").register(meterRegistry);
 		// IP를 식별하지 못해 제한을 건너뛴 건수 — 지속적으로 증가하면 nginx 설정 확인 필요
 		ipUnidentified   = Counter.builder("tmap.uncached.ip.unidentified").register(meterRegistry);
+		// 실패 표시로 차단해 TMAP 호출을 생략한 건수
+		suppressedCount  = Counter.builder("tmap.call.suppressed").register(meterRegistry);
 	}
 
 	public PedestrianRouteResponseDto getRoute(PedestrianRouteRequestDto req, String clientIp) {
@@ -179,6 +182,7 @@ public class TmapRouteService {
 		// L1 미스 — Caffeine get으로 동시 요청 중복 방지.
 		// 같은 키로 대기하다 loader를 실행하지 않은 스레드는 sourceRef가 기본값 "CACHE"를 유지한다.
 		AtomicReference<String> sourceRef = new AtomicReference<>("CACHE");
+		Cache<Object, Object> failureCache = getFailureNativeCache();
 		json = (String) nativeCache.get(key, k -> {
 			// L2 확인
 			try {
@@ -195,14 +199,22 @@ public class TmapRouteService {
 			// L1·L2 모두 미스
 			cacheMiss.increment();
 
+			// 실패 표시 확인: 한도 차감 전에 확인해 불필요한 TMAP 호출 차단
+			if (failureCache.getIfPresent(k) != null) {
+				suppressedCount.increment();
+				return null;
+			}
+
 			try {
 				apiQuotaRepository.ensureTodayRow(today,
 					tmapProperties.getDailyLimit(), tmapProperties.getUncachedLimit());
 				if (apiQuotaRepository.tryConsumeCached(today) == 0) {
+					// 한도 소진 — TMAP을 호출하지 않았으므로 실패 표시 저장 안 함
 					return null;
 				}
 			} catch (Exception e) {
 				log.error("API 한도 차감 실패: today={}", today, e);
+				// DB 오류 — TMAP을 호출하지 않았으므로 실패 표시 저장 안 함
 				return null;
 			}
 
@@ -211,12 +223,18 @@ public class TmapRouteService {
 			String tmapJson = callTmap(
 				startBuilding.getLongitude(), startBuilding.getLatitude(), startBuilding.getName(),
 				endBuilding.getLongitude(), endBuilding.getLatitude(), endBuilding.getName());
-			if (tmapJson == null) return null;
+			if (tmapJson == null) {
+				// TMAP 호출 실패(타임아웃, 4xx, 5xx) → 실패 표시 저장
+				failureCache.put(k, Boolean.TRUE);
+				return null;
+			}
 
 			// 잘못된 응답이 L1/L2에 저장되지 않도록 캐시 저장 전 검증
 			if (!validateTmapResponse(tmapJson)) {
 				log.error("TMAP 응답 검증 실패 (features 없음): key={}", k);
 				tmapCallError.increment();
+				// 응답 검증 실패 → 실패 표시 저장
+				failureCache.put(k, Boolean.TRUE);
 				return null;
 			}
 
@@ -473,6 +491,11 @@ public class TmapRouteService {
 
 	private Cache<Object, Object> getNativeCache() {
 		CaffeineCache caffeineCache = (CaffeineCache) cacheManager.getCache(CacheConfig.ROUTE_CACHE);
+		return caffeineCache.getNativeCache();
+	}
+
+	private Cache<Object, Object> getFailureNativeCache() {
+		CaffeineCache caffeineCache = (CaffeineCache) cacheManager.getCache(CacheConfig.ROUTE_FAILURE_CACHE);
 		return caffeineCache.getNativeCache();
 	}
 }
