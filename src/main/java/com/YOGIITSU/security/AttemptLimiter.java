@@ -70,17 +70,22 @@ public class AttemptLimiter {
 	 * @return 모든 규칙을 통과하면 true, 하나라도 초과하면 false
 	 */
 	public boolean tryConsume(String key, LimitRule... rules) {
-		Deque<Instant> deque = attempts.computeIfAbsent(key, k -> new ArrayDeque<>());
-		Instant now = clock.instant();
-		synchronized (deque) {
-			for (LimitRule rule : rules) {
-				Instant threshold = now.minus(rule.window());
-				long count = deque.stream().filter(t -> t.isAfter(threshold)).count();
-				if (count >= rule.limit()) return false;
+		boolean[] result = {false};
+		attempts.compute(key, (k, deque) -> {
+			if (deque == null) deque = new ArrayDeque<>();
+			Instant now = clock.instant();
+			synchronized (deque) {
+				for (LimitRule rule : rules) {
+					Instant threshold = now.minus(rule.window());
+					long count = deque.stream().filter(t -> t.isAfter(threshold)).count();
+					if (count >= rule.limit()) return deque;
+				}
+				deque.addLast(now);
+				result[0] = true;
 			}
-			deque.addLast(now);
-			return true;
-		}
+			return deque;
+		});
+		return result[0];
 	}
 
 	/** tryConsume에서 사용할 제한 규칙 */
@@ -92,14 +97,11 @@ public class AttemptLimiter {
 	@Scheduled(fixedDelay = 600000) // 10분마다
 	public void cleanup() {
 		Instant threshold = clock.instant().minus(RETENTION);
-		attempts.entrySet().removeIf(entry -> {
-			Deque<Instant> deque = entry.getValue();
-			synchronized (deque) {
-				while (!deque.isEmpty() && !deque.peekFirst().isAfter(threshold)) {
-					deque.pollFirst();
-				}
-				return deque.isEmpty();
+		attempts.forEach((key, deque) -> attempts.computeIfPresent(key, (k, d) -> {
+			synchronized (d) {
+				while (!d.isEmpty() && !d.peekFirst().isAfter(threshold)) d.pollFirst();
+				return d.isEmpty() ? null : d;
 			}
-		});
+		}));
 	}
 }
