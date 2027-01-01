@@ -116,6 +116,7 @@ class IpExtractorTest {
 	@DisplayName("isPrivateOrLoopback_IPv6_link_local")
 	void 사설_IPv6_link_local() {
 		assertThat(IpExtractor.isPrivateOrLoopback("fe80::1")).isTrue();
+		assertThat(IpExtractor.isPrivateOrLoopback("fe80::1%eth0")).isTrue(); // 인터페이스 ID 포함
 	}
 
 	@Test
@@ -144,5 +145,6 @@ class IpExtractorTest {
 	void 형식_불량() {
 		assertThat(IpExtractor.isPrivateOrLoopback("hostname.example.com")).isTrue();
 		assertThat(IpExtractor.isPrivateOrLoopback("not-an-ip")).isTrue();
+		assertThat(IpExtractor.isPrivateOrLoopback("1:2:3")).isTrue(); // 불완전한 IPv6
 	}
 }
