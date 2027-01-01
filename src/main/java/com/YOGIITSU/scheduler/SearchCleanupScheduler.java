@@ -4,9 +4,9 @@ import com.YOGIITSU.repository.RecentSearchRepository;
 import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Slf4j
 @Service
@@ -17,7 +17,7 @@ public class SearchCleanupScheduler {
 
 	// 매일 새벽 3시에 실행
 	@Scheduled(cron = "0 0 3 * * *")
-	@Transactional
+	@SchedulerLock(name = "recentSearch.cleanup", lockAtLeastFor = "PT10S", lockAtMostFor = "PT15M")
 	public void deleteOldSearches() {
 		LocalDateTime threshold = LocalDateTime.now().minusDays(30);
 		int deletedCount = recentSearchRepository.deleteBySearchedAtBefore(threshold);
