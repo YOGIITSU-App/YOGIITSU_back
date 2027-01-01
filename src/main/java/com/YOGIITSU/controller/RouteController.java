@@ -2,9 +2,11 @@ package com.YOGIITSU.controller;
 
 import com.YOGIITSU.dto.RequestDto.PedestrianRouteRequestDto;
 import com.YOGIITSU.dto.ResponseDto.PedestrianRouteResponseDto;
+import com.YOGIITSU.security.IpExtractor;
 import com.YOGIITSU.service.TmapRouteService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -24,7 +26,9 @@ public class RouteController {
 	@Operation(summary = "보행자 경로 조회")
 	@PostMapping("/pedestrian")
 	public ResponseEntity<PedestrianRouteResponseDto> getPedestrianRoute(
-		@Valid @RequestBody PedestrianRouteRequestDto request) {
-		return ResponseEntity.ok(tmapRouteService.getRoute(request));
+		@Valid @RequestBody PedestrianRouteRequestDto request,
+		HttpServletRequest httpRequest) {
+		String clientIp = IpExtractor.extract(httpRequest).orElse(null);
+		return ResponseEntity.ok(tmapRouteService.getRoute(request, clientIp));
 	}
 }
