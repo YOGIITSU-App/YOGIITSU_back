@@ -8,6 +8,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,6 +78,87 @@ class AttemptLimiterTest {
 		limiter.record("k");
 		limiter.reset("k");
 		assertFalse(limiter.isLimited("k", 1, Duration.ofMinutes(1)));
+	}
+
+	@Test
+	@DisplayName("tryConsume_모든규칙_통과시_true반환_1건기록")
+	void tryConsume_성공시_1건만_기록() {
+		MutableClock clock = new MutableClock();
+		AttemptLimiter limiter = new AttemptLimiter(clock);
+
+		boolean result = limiter.tryConsume("k",
+			new AttemptLimiter.LimitRule(2, Duration.ofMinutes(1)));
+
+		assertTrue(result);
+		// 1건 기록됨: 1 이상 제한에 걸리고, 2 이상 제한에는 안 걸림
+		assertTrue(limiter.isLimited("k", 1, Duration.ofMinutes(1)));
+		assertFalse(limiter.isLimited("k", 2, Duration.ofMinutes(1)));
+	}
+
+	@Test
+	@DisplayName("tryConsume_제한_초과시_false반환_기록없음")
+	void tryConsume_거부시_기록없음() {
+		MutableClock clock = new MutableClock();
+		AttemptLimiter limiter = new AttemptLimiter(clock);
+
+		limiter.record("k"); // 1건 기록 → limit 도달
+		boolean result = limiter.tryConsume("k",
+			new AttemptLimiter.LimitRule(1, Duration.ofMinutes(1)));
+
+		assertFalse(result);
+		// 여전히 1건만 기록 (2건이 됐다면 isLimited(2)가 true)
+		assertFalse(limiter.isLimited("k", 2, Duration.ofMinutes(1)));
+	}
+
+	@Test
+	@DisplayName("tryConsume_여러규칙_하나라도_초과시_기록없음")
+	void tryConsume_여러규칙_중_하나_초과() {
+		MutableClock clock = new MutableClock();
+		AttemptLimiter limiter = new AttemptLimiter(clock);
+
+		// 분당 제한(5) 내 4건 기록
+		for (int i = 0; i < 4; i++) limiter.record("k");
+
+		// 분당(5) 통과, 일일(3) 초과 → false
+		boolean result = limiter.tryConsume("k",
+			new AttemptLimiter.LimitRule(5, Duration.ofMinutes(1)),
+			new AttemptLimiter.LimitRule(3, Duration.ofDays(1)));
+
+		assertFalse(result);
+		// 기록 없음 — 여전히 4건
+		assertFalse(limiter.isLimited("k", 5, Duration.ofDays(1)));
+	}
+
+	@Test
+	@DisplayName("tryConsume_동시요청_정확히_limit건만_통과")
+	void tryConsume_동시요청_정확히_limit건만_통과() throws Exception {
+		MutableClock clock = new MutableClock();
+		AttemptLimiter limiter = new AttemptLimiter(clock);
+		int limit = 3;
+		int threads = 10;
+
+		CountDownLatch ready = new CountDownLatch(threads);
+		CountDownLatch start = new CountDownLatch(1);
+		AtomicInteger success = new AtomicInteger(0);
+		ExecutorService pool = Executors.newFixedThreadPool(threads);
+		List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+
+		for (int i = 0; i < threads; i++) {
+			futures.add(pool.submit(() -> {
+				ready.countDown();
+				try { start.await(); } catch (InterruptedException ignored) {}
+				if (limiter.tryConsume("k", new AttemptLimiter.LimitRule(limit, Duration.ofMinutes(1)))) {
+					success.incrementAndGet();
+				}
+			}));
+		}
+
+		ready.await();
+		start.countDown();
+		pool.shutdown();
+		pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS);
+
+		assertEquals(limit, success.get());
 	}
 
 	@Test
