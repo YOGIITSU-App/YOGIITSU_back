@@ -96,7 +96,13 @@ public class FcmService {
 			.setBody(truncatedBody)
 			.build();
 
+		// 한 배치가 실패해도 나머지 배치는 계속 발송한다.
+		int totalBatches = 0;
+		int failedBatches = 0;
+		Exception lastFailure = null;
+
 		for (int i = 0; i < tokens.size(); i += FCM_BATCH_SIZE) {
+			totalBatches++;
 			List<String> batch = tokens.subList(i, Math.min(i + FCM_BATCH_SIZE, tokens.size()));
 			MulticastMessage message = MulticastMessage.builder()
 				.setNotification(notification)
@@ -127,9 +133,21 @@ public class FcmService {
 					}
 				}
 			} catch (Exception e) {
-				throw new FcmSendException(e.getMessage());
+				failedBatches++;
+				lastFailure = e;
+				log.warn("FCM 배치 전송 실패 - 배치 시작 인덱스: {}, 대상 토큰: {}개, noticeId={}, 원인: {}",
+					i, batch.size(), noticeId, e.toString());
 			}
 		}
+
+		if (failedBatches == 0) {
+			return;
+		}
+		if (failedBatches == totalBatches) {
+			// 전부 실패한 경우에만 호출자에게 실패를 알린다.
+			throw new FcmSendException(lastFailure.getMessage());
+		}
+		log.warn("FCM 알림 일부 배치 전송 실패 - 실패 {}/{} 배치, noticeId={}", failedBatches, totalBatches, noticeId);
 	}
 
 	// FCM 토큰은 기기 식별 자격 증명이므로 로그에는 앞 8자리만 남긴다.
