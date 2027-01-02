@@ -277,4 +277,19 @@ class ChatbotFlowE2ETest {
 			assertThat(status).as(id).isEqualTo(400);
 		}
 	}
+
+	@Test
+	@DisplayName("Accept_헤더가_없거나_모든_형식이어도_응답은_JSON")
+	void responsesDefaultToJson() throws Exception {
+		// 의존성에 XML 변환 모듈(jackson-dataformat-xml)이 섞여 들어와도 API 응답은 JSON이어야 한다.
+		// (firebase-admin 9.12.0이 이 모듈을 가져온다. build.gradle에서 제외)
+		for (String accept : new String[] {null, "*/*"}) {
+			var req = get("/chatbot/nodes/root");
+			if (accept != null) {
+				req.header("Accept", accept);
+			}
+			MvcResult result = mockMvc.perform(req).andReturn();
+			assertThat(result.getResponse().getContentType()).as("Accept=%s", accept).startsWith("application/json");
+		}
+	}
 }
