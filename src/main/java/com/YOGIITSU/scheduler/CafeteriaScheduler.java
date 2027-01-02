@@ -22,6 +22,9 @@ public class CafeteriaScheduler {
 	private final CafeteriaSyncService sync;
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
+	/** 수집 0건 알림을 마지막으로 남긴 날짜 (같은 날 반복 알림 방지) */
+	private volatile LocalDate lastEmptyCrawlAlertDate;
+
 	@EventListener(ApplicationReadyEvent.class)
 	@SchedulerLock(name = "cafeteria.startup", lockAtLeastFor = "PT10S", lockAtMostFor = "PT15M")
 	public void init() {
@@ -49,6 +52,21 @@ public class CafeteriaScheduler {
 		runSync("monday-hourly");
 	}
 
+	/**
+	 * 모든 식당의 수집 결과가 0건이면 학교 페이지의 주소나 구조가 바뀌었을 가능성이 크다.
+	 * ERROR 로그를 남겨 알림이 가게 하되, 하루에 여러 번 실행되므로 같은 날에는 한 번만 남긴다.
+	 * (일부 식당만 0건인 경우는 방학 등 정상 상황일 수 있어 알리지 않는다)
+	 */
+	private void alertEmptyCrawlOncePerDay(String tag, LocalDate monday, LocalDate today) {
+		if (today.equals(lastEmptyCrawlAlertDate)) {
+			log.warn("[식단 {}] {} 주차 수집 결과 0건 (오늘 이미 알림)", tag, monday);
+			return;
+		}
+		lastEmptyCrawlAlertDate = today;
+		log.error("[식단 {}] {} 주차 수집 결과가 모든 식당에서 0건입니다. 학교 식단 페이지의 주소나 구조가 바뀌었는지 확인이 필요합니다.",
+			tag, monday);
+	}
+
 	private void runSync(String tag) {
 		try {
 			LocalDate today = LocalDate.now(KST);
@@ -59,6 +77,9 @@ public class CafeteriaScheduler {
 				monday = monday.plusWeeks(1);
 			}
 			var rows = crawler.fetchAll(monday);
+			if (rows.isEmpty()) {
+				alertEmptyCrawlOncePerDay(tag, monday, today);
+			}
 			sync.sync(rows);
 			log.info("[식단 {}] {} 주차 {}건 처리", tag, monday, rows.size());
 		} catch (Exception e) {
