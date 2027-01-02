@@ -234,6 +234,36 @@ class FcmServiceSendNoticeTest {
 	}
 
 	@Test
+	@DisplayName("한_배치가_실패해도_나머지_배치는_계속_발송")
+	void oneBatchFails_othersAreStillSent() throws Exception {
+		givenTokens(IntStream.range(0, 1200).mapToObj(i -> "token-" + i).toList());
+		when(messaging.sendEachForMulticast(any(MulticastMessage.class)))
+			.thenReturn(mock(BatchResponse.class))
+			.thenThrow(new IllegalStateException("firebase timeout"))
+			.thenReturn(mock(BatchResponse.class));
+
+		assertThatCode(() -> fcmService.sendNoticeNotification("제목", "본문", 1L))
+			.doesNotThrowAnyException();
+
+		ArgumentCaptor<MulticastMessage> captor = ArgumentCaptor.forClass(MulticastMessage.class);
+		verify(messaging, times(3)).sendEachForMulticast(captor.capture());
+		assertThat(tokensOf(captor.getAllValues().get(2))).hasSize(200).startsWith("token-1000");
+	}
+
+	@Test
+	@DisplayName("모든_배치가_실패하면_FcmSendException")
+	void allBatchesFail_throws() throws Exception {
+		givenTokens(IntStream.range(0, 501).mapToObj(i -> "token-" + i).toList());
+		when(messaging.sendEachForMulticast(any(MulticastMessage.class)))
+			.thenThrow(new IllegalStateException("firebase down"));
+
+		assertThatThrownBy(() -> fcmService.sendNoticeNotification("제목", "본문", 1L))
+			.isInstanceOf(FcmSendException.class);
+		// 첫 배치에서 멈추지 않고 두 배치 모두 시도한다.
+		verify(messaging, times(2)).sendEachForMulticast(any(MulticastMessage.class));
+	}
+
+	@Test
 	@DisplayName("비동기_발송은_실패해도_예외를_밖으로_던지지_않음")
 	void asyncSend_swallowsFailure() throws Exception {
 		givenTokens(List.of("token-a"));
