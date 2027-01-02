@@ -1,5 +1,7 @@
 package com.YOGIITSU.service;
 
+import ch.qos.logback.classic.Level;
+import com.YOGIITSU.support.LogCapture;
 import com.YOGIITSU.exception.external.FcmSendException;
 import com.YOGIITSU.repository.FcmTokenRepository;
 import com.YOGIITSU.repository.MemberRepository;
@@ -273,5 +275,49 @@ class FcmServiceSendNoticeTest {
 		assertThatCode(() -> fcmService.sendNoticeNotificationAsync("제목", "본문", 1L))
 			.doesNotThrowAnyException();
 		verify(messaging).sendEachForMulticast(any(MulticastMessage.class));
+	}
+
+	@Test
+	@DisplayName("비동기_발송이_전부_실패하면_ERROR_로그로_남겨_오류_알림이_가게_함")
+	void asyncTotalFailure_logsError() throws Exception {
+		givenTokens(List.of("token-a"));
+		when(messaging.sendEachForMulticast(any(MulticastMessage.class)))
+			.thenThrow(new IllegalStateException("firebase down"));
+
+		try (LogCapture logs = LogCapture.of(FcmService.class)) {
+			fcmService.sendNoticeNotificationAsync("제목", "본문", 1L);
+
+			assertThat(logs.events(Level.ERROR)).singleElement()
+				.satisfies(e -> assertThat(e.getFormattedMessage()).contains("FCM 알림 전송 실패", "noticeId=1"));
+		}
+	}
+
+	@Test
+	@DisplayName("일부_배치만_실패해도_ERROR_로그를_남김")
+	void partialFailure_logsError() throws Exception {
+		givenTokens(IntStream.range(0, 501).mapToObj(i -> "token-" + i).toList());
+		when(messaging.sendEachForMulticast(any(MulticastMessage.class)))
+			.thenReturn(mock(BatchResponse.class))
+			.thenThrow(new IllegalStateException("firebase timeout"));
+
+		try (LogCapture logs = LogCapture.of(FcmService.class)) {
+			fcmService.sendNoticeNotification("제목", "본문", 1L);
+
+			assertThat(logs.events(Level.ERROR)).singleElement()
+				.satisfies(e -> assertThat(e.getFormattedMessage()).contains("실패 1/2 배치"));
+		}
+	}
+
+	@Test
+	@DisplayName("모든_배치가_성공하면_ERROR_로그가_없음")
+	void allSuccess_noErrorLog() throws Exception {
+		givenTokens(List.of("token-a"));
+		when(messaging.sendEachForMulticast(any(MulticastMessage.class))).thenReturn(mock(BatchResponse.class));
+
+		try (LogCapture logs = LogCapture.of(FcmService.class)) {
+			fcmService.sendNoticeNotification("제목", "본문", 1L);
+
+			assertThat(logs.hasError()).isFalse();
+		}
 	}
 }

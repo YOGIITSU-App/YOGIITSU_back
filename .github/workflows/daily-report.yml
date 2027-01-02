@@ -3,7 +3,8 @@ name: Daily Status Report
 # 하루 한 번 서비스 상태를 Discord로 요약해 보낸다.
 # - GitHub Actions 예약 실행은 지연될 수 있어 정확한 시각은 보장되지 않는다. (설정: 매일 09:07 KST)
 # - DISCORD_WEBHOOK_URL 시크릿이 없으면 전송을 건너뛴다.
-# - 오류 알림 요약은 읽기 전용 봇(DISCORD_BOT_TOKEN, DISCORD_CHANNEL_ID)으로, 서버 자원과 백업은 배포용 SSH로 조회한다.
+# - 오류 알림 요약은 봇(DISCORD_BOT_TOKEN)으로 #error 채널(DISCORD_ERROR_CHANNEL_ID)을 읽어 만든다. 리포트 자체는 일반 채널로 보낸다.
+# - 서버 자원과 백업은 배포용 SSH로 조회한다.
 #   시크릿이 없거나 조회에 실패하면 해당 항목만 "확인 실패"로 표시한다.
 on:
   schedule:
@@ -46,7 +47,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
-          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_CHANNEL_ID }}
+          DISCORD_CHANNEL_ID: ${{ secrets.DISCORD_ERROR_CHANNEL_ID || secrets.DISCORD_CHANNEL_ID }}   # 오류 알림이 올라오는 #error 채널
           EC2_IP: ${{ secrets.NEW_EC2_IP }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
