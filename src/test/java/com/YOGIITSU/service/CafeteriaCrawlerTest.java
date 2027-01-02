@@ -121,6 +121,51 @@ class CafeteriaCrawlerTest {
 	}
 
 	@Test
+	@DisplayName("br과_p로_나뉜_메뉴는_줄바꿈으로_구분해_저장")
+	void keepsLineBreaksBetweenDishes() throws IOException {
+		List<ParsedRow> rows = of(crawlSamples(), "ACE교육관", "학생식당");
+
+		assertThat(rows.get(0).itemsText()).isEqualTo("제육덮밥\n미소국\n배추김치");
+		assertThat(rows.get(1).itemsText()).isEqualTo("돈까스\n크림스프");
+	}
+
+	@Test
+	@DisplayName("실제_학교_페이지의_교직원식당_메뉴를_음식별로_나눠_읽음")
+	void parsesActualPage() throws IOException {
+		Document actual = load("cafeteria/suwon-menuno-762-actual.html");
+		List<ParsedRow> all = crawl(returning(actual), returning(noTablePage));
+
+		// 학생식당 표는 방학 중이라 비어 있다.
+		assertThat(of(all, "ACE교육관", "학생식당")).isEmpty();
+
+		List<ParsedRow> rows = of(all, "ACE교육관", "교직원식당");
+		assertThat(rows).hasSize(5).allMatch(r -> r.mealType().equals("중식") && r.corner() == null);
+		assertThat(rows).extracting(ParsedRow::mealDate)
+			.containsExactly(MONDAY, MONDAY.plusDays(1), MONDAY.plusDays(2), MONDAY.plusDays(3), MONDAY.plusDays(4));
+		assertThat(rows.get(0).itemsText().split("\n")).containsExactly(
+			"제육고추장불고기", "다코야끼", "연두부*양념장", "천사채무침", "도라지무생채",
+			"미역국", "흑미밥/백미밥", "건강샐러드", "김치2종", "후식차");
+		assertThat(rows.get(3).itemsText()).contains("(브로콜리&컬리플라워)*초고추장");
+		assertThat(rows.get(4).itemsText()).isEqualTo("새해 복 많이 받으세요!!! (신정휴무)");
+	}
+
+	@Test
+	@DisplayName("기호만_있는_칸은_메뉴로도_코너로도_쓰지_않음")
+	void placeholderCellsAreIgnored() throws IOException {
+		Document page = load("cafeteria/placeholder-cells.html");
+		List<ParsedRow> rows = of(crawl(returning(page), returning(noTablePage)), "ACE교육관", "학생식당");
+
+		assertThat(rows)
+			.extracting(ParsedRow::mealType, ParsedRow::corner, ParsedRow::mealDate, ParsedRow::itemsText)
+			.containsExactly(
+				tuple("중식", "Little Kitchen", MONDAY, "제육덮밥\n미소국"),
+				tuple("중식", "Little Kitchen", MONDAY.plusDays(3), "돈까스"),
+				// 코너 칸의 "-"는 코너 이름이 아니므로 직전 코너를 그대로 쓴다.
+				tuple("석식", "Little Kitchen", MONDAY, "김치찌개\n계란말이")
+			);
+	}
+
+	@Test
 	@DisplayName("rowspan으로_구분_칸이_빠진_행은_직전_식사구분을_이어받음")
 	void rowspanRowInheritsMealType() throws IOException {
 		List<ParsedRow> noodle = of(crawlSamples(), "ACE교육관", "학생식당").stream()
