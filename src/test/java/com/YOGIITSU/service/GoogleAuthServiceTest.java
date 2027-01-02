@@ -1,5 +1,8 @@
 package com.YOGIITSU.service;
 
+import com.YOGIITSU.support.LogCapture;
+import java.io.IOException;
+import java.security.GeneralSecurityException;
 import com.YOGIITSU.entity.Member;
 import com.YOGIITSU.jwt.JwtTokenProvider;
 import com.YOGIITSU.dto.ResponseDto.TokenResponseDto;
@@ -114,5 +117,57 @@ class GoogleAuthServiceTest {
 			.password("oauth")
 			.role("ROLE_USER")
 			.build();
+	}
+
+	@DisplayName("구글 로그인 실패 - 유효하지 않은 토큰은 WARN만 남김")
+	@Test
+	void invalidToken_logsWarnOnly() throws Exception {
+		when(googleIdTokenVerifier.verify("bad-token")).thenReturn(null);
+
+		try (LogCapture logs = LogCapture.of(GoogleAuthService.class)) {
+			assertThrows(GoogleAuthException.class, () -> googleAuthService.verifyGoogleIdTokenAndLogin("bad-token"));
+			assertTrue(logs.hasWarn());
+			assertFalse(logs.hasError());
+		}
+	}
+
+	@DisplayName("구글 로그인 실패 - 서명 오류는 WARN만 남김")
+	@Test
+	void badSignature_logsWarnOnly() throws Exception {
+		when(googleIdTokenVerifier.verify("forged")).thenThrow(new GeneralSecurityException("bad signature"));
+
+		try (LogCapture logs = LogCapture.of(GoogleAuthService.class)) {
+			assertThrows(GoogleAuthException.class, () -> googleAuthService.verifyGoogleIdTokenAndLogin("forged"));
+			assertFalse(logs.hasError());
+		}
+	}
+
+	@DisplayName("구글 로그인 실패 - 공개키 조회 실패(네트워크)는 ERROR로 남기고 응답은 그대로")
+	@Test
+	void certFetchFailure_logsError() throws Exception {
+		when(googleIdTokenVerifier.verify("token")).thenThrow(new IOException("connect timed out"));
+
+		try (LogCapture logs = LogCapture.of(GoogleAuthService.class)) {
+			assertThrows(GoogleAuthException.class, () -> googleAuthService.verifyGoogleIdTokenAndLogin("token"));
+			assertTrue(logs.hasError());
+		}
+	}
+
+	@DisplayName("구글 로그인 실패 - 토큰 검증 이후 회원 처리 오류는 ERROR로 남김")
+	@Test
+	void failureAfterVerification_logsError() throws Exception {
+		GoogleIdToken googleIdToken = mock(GoogleIdToken.class);
+		Payload payload = mock(Payload.class);
+		when(googleIdTokenVerifier.verify("token")).thenReturn(googleIdToken);
+		when(googleIdToken.getPayload()).thenReturn(payload);
+		when(payload.getEmail()).thenReturn("test@gmail.com");
+		when(payload.get("name")).thenReturn("테스트유저");
+		when(userService.processOAuthUser("google", "test@gmail.com", "테스트유저"))
+			.thenThrow(new IllegalStateException("db down"));
+
+		try (LogCapture logs = LogCapture.of(GoogleAuthService.class)) {
+			assertThrows(GoogleAuthException.class, () -> googleAuthService.verifyGoogleIdTokenAndLogin("token"));
+			assertTrue(logs.hasError());
+		}
 	}
 }

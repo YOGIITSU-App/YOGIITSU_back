@@ -1,5 +1,8 @@
 package com.YOGIITSU.service;
 
+import com.YOGIITSU.support.LogCapture;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -353,6 +356,36 @@ class AppleAuthServiceTest {
 
             assertThrows(AppleExchangeException.class,
                 () -> appleAuthService.loginWithApple(AUTH_CODE));
+        }
+    }
+
+    @DisplayName("애플로그인_실패_인가코드_거절(400)은_WARN만_남김")
+    @Test
+    void loginWithApple_fail_invalidGrant_logsWarnOnly() {
+        givenClient("client-id", "client-secret");
+        when(restTemplate.exchange(anyString(), any(), any(), eq(Map.class)))
+            .thenThrow(HttpClientErrorException.create(HttpStatus.BAD_REQUEST, "Bad Request", null,
+                "{\"error\":\"invalid_grant\"}".getBytes(), null));
+
+        try (LogCapture logs = LogCapture.of(AppleAuthService.class)) {
+            assertThrows(AppleExchangeException.class,
+                () -> appleAuthService.loginWithApple(AUTH_CODE));
+            assertTrue(logs.hasWarn());
+            assertFalse(logs.hasError());
+        }
+    }
+
+    @DisplayName("애플로그인_실패_애플서버_오류는_ERROR로_남김")
+    @Test
+    void loginWithApple_fail_serverError_logsError() {
+        givenClient("client-id", "client-secret");
+        when(restTemplate.exchange(anyString(), any(), any(), eq(Map.class)))
+            .thenThrow(HttpServerErrorException.create(HttpStatus.SERVICE_UNAVAILABLE, "Unavailable", null,
+                new byte[0], null));
+
+        try (LogCapture logs = LogCapture.of(AppleAuthService.class)) {
+            assertThrows(AppleExchangeException.class, () -> appleAuthService.loginWithApple(AUTH_CODE));
+            assertTrue(logs.hasError());
         }
     }
 }
