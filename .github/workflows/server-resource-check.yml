@@ -1,0 +1,97 @@
+name: Server Resource Check
+
+# 서버의 디스크·메모리·스왑 사용량을 주기적으로 확인해, 기준을 넘으면 Discord로 알린다.
+# - 오류 로그나 응답 이상 없이 서서히 나빠지는 문제를 미리 알기 위한 점검이다.
+# - 배포용 SSH로 조회 명령만 실행한다. 서버 설정은 바꾸지 않는다.
+# - 기준을 넘은 상태가 이어지면 실행할 때마다(하루 최대 4회) 알림이 간다.
+# - SSH 시크릿이 없으면 점검을 건너뛴다.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: server-resource-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HAS_SSH: ${{ secrets.NEW_EC2_SSH_KEY != '' && secrets.NEW_EC2_IP != '' }}
+      # 알림 기준
+      DISK_PCT_LIMIT: 85        # 디스크 사용률(%) 이상
+      MEM_AVAIL_PCT_LIMIT: 10   # 사용 가능한 메모리(%) 미만
+      SWAP_USED_MB_LIMIT: 2048  # 스왑 사용량(MB) 이상
+    steps:
+      - name: Setup SSH
+        if: env.HAS_SSH == 'true'
+        uses: webfactory/ssh-agent@v0.10.0
+        with:
+          ssh-private-key: ${{ secrets.NEW_EC2_SSH_KEY }}
+
+      - name: Add known_hosts
+        if: env.HAS_SSH == 'true'
+        env:
+          KNOWN_HOSTS_VALUE: ${{ secrets.NEW_KNOWNS_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$KNOWN_HOSTS_VALUE" >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Check resources and notify Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          EC2_IP: ${{ secrets.NEW_EC2_IP }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -u
+          if [ "${HAS_SSH:-false}" != "true" ]; then
+            echo "SSH secrets are not set. Skipping resource check."
+            exit 0
+          fi
+
+          METRICS=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "ubuntu@$EC2_IP" 'bash -s' <<'REMOTE' 2>/dev/null || true
+          free -m | awk '/^Mem:/{print "MEM_TOTAL="$2; print "MEM_AVAIL="$7} /^Swap:/{print "SWAP_USED="$3}'
+          df -P / | awk 'NR==2{gsub("%","",$5); print "DISK_PCT="$5}'
+          REMOTE
+          )
+          metric() { echo "$METRICS" | sed -n "s/^$1=\([0-9][0-9]*\)$/\1/p" | head -1; }
+          MEM_TOTAL=$(metric MEM_TOTAL); MEM_AVAIL=$(metric MEM_AVAIL)
+          SWAP_USED=$(metric SWAP_USED); DISK_PCT=$(metric DISK_PCT)
+
+          if [ -z "$MEM_TOTAL" ] || [ -z "$MEM_AVAIL" ] || [ -z "$SWAP_USED" ] || [ -z "$DISK_PCT" ] || [ "$MEM_TOTAL" -le 0 ]; then
+            # 서버 무응답은 Uptime Check가 알리므로, 여기서는 조회 실패만 기록하고 끝낸다.
+            echo "Could not read server metrics. Skipping."
+            exit 0
+          fi
+          MEM_AVAIL_PCT=$(( MEM_AVAIL * 100 / MEM_TOTAL ))
+          echo "disk=${DISK_PCT}% mem_avail=${MEM_AVAIL_PCT}% (${MEM_AVAIL}MB) swap_used=${SWAP_USED}MB"
+
+          PROBLEMS=""
+          add() { PROBLEMS="${PROBLEMS:+$PROBLEMS\n}• $1"; }
+          [ "$DISK_PCT" -ge "$DISK_PCT_LIMIT" ] && add "디스크 사용률 ${DISK_PCT}% (기준 ${DISK_PCT_LIMIT}% 이상)"
+          [ "$MEM_AVAIL_PCT" -lt "$MEM_AVAIL_PCT_LIMIT" ] && add "사용 가능한 메모리 ${MEM_AVAIL_PCT}% · ${MEM_AVAIL}MB (기준 ${MEM_AVAIL_PCT_LIMIT}% 미만)"
+          [ "$SWAP_USED" -ge "$SWAP_USED_MB_LIMIT" ] && add "스왑 사용량 ${SWAP_USED}MB (기준 ${SWAP_USED_MB_LIMIT}MB 이상)"
+
+          if [ -z "$PROBLEMS" ]; then
+            echo "All within limits."
+            exit 0
+          fi
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL is not set. Skipping notification."
+            exit 0
+          fi
+          PAYLOAD=$(jq -n \
+            --arg title "⚠️ 서버 자원 확인 필요" \
+            --arg desc "$(printf '%b' "$PROBLEMS")" \
+            --arg now "메모리 여유 ${MEM_AVAIL_PCT}% · 스왑 ${SWAP_USED}MB · 디스크 ${DISK_PCT}%" \
+            --arg url "$RUN_URL" \
+            '{embeds: [{title: $title, description: $desc, url: $url, color: 15844367,
+               fields: [{name: "현재 상태", value: $now, inline: false}]}],
+              allowed_mentions: {parse: []}}')
+          curl -sS -o /dev/null -w "discord: %{http_code}\n" -H "Content-Type: application/json" \
+            -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL" || echo "Discord notification failed (ignored)"
