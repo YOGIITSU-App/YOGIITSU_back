@@ -1,0 +1,109 @@
+name: Main Deploy & Release Notify
+
+# 운영(main) 배포가 끝나거나 릴리스가 발행되면 Discord 일반 채널로 알린다.
+# - 운영 배포 완료: 직전 운영 배포 이후 반영된 작업 PR 목록 (develop → main 병합 PR은 제외)
+# - 릴리스 발행: 릴리스 이름, 주요 업데이트 표, 릴리스 노트 링크
+# - 배포 실패 알림은 cicd-new.yml이 보낸다.
+# - DISCORD_WEBHOOK_URL 시크릿이 없으면 전송을 건너뛴다.
+on:
+  workflow_run:
+    workflows: ["cicd-new"]
+    types: [completed]
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  deploy-notify:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Notify Discord of main deploy
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          CUR: ${{ github.event.workflow_run.head_sha }}
+          CUR_RUN_ID: ${{ github.event.workflow_run.id }}
+          CUR_RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -u
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL is not set. Skipping notification."
+            exit 0
+          fi
+
+          # 직전에 성공한 운영 배포의 커밋 (없으면 바로 앞 커밋)
+          PREV=$(gh api "repos/$REPO/actions/workflows/cicd-new.yml/runs?branch=main&status=success&event=push&per_page=10" \
+            --jq ".workflow_runs[] | select(.id != $CUR_RUN_ID) | .head_sha" 2>/dev/null | head -1 || true)
+          if [ -z "$PREV" ] || [ "$PREV" = "$CUR" ]; then
+            PREV=$(gh api "repos/$REPO/commits/$CUR" --jq '.parents[0].sha' 2>/dev/null || true)
+          fi
+          echo "range: $PREV...$CUR"
+
+          # 범위 안의 병합 커밋마다 연결된 PR을 찾는다. develop → main 병합 PR은 제외한다.
+          : > prs.tsv
+          for sha in $(gh api "repos/$REPO/compare/$PREV...$CUR" \
+              --jq '.commits[] | select((.parents | length) > 1) | .sha' 2>/dev/null || true); do
+            gh api "repos/$REPO/commits/$sha/pulls" \
+              --jq '.[] | select(.merged_at != null and .head.ref != "develop") | [.number, .title, .user.login] | @tsv' \
+              2>/dev/null >> prs.tsv || true
+          done
+          PR_COUNT=$(sort -u prs.tsv | grep -c . || true)
+          LIST=$(sort -u prs.tsv | sort -t$'\t' -k1,1n | head -15 \
+            | awk -F'\t' '{printf "• #%s %s (%s)\n", $1, $2, $3}')
+          if [ "$PR_COUNT" -gt 15 ]; then LIST="$LIST"$'\n'"… 외 $((PR_COUNT - 15))건"; fi
+          if [ -z "$LIST" ]; then LIST="(연결된 작업 PR 없음)"; fi
+          echo "$LIST"
+
+          PAYLOAD=$(jq -n \
+            --arg title "🚀 운영 배포 완료 (main)" \
+            --arg desc "$LIST" \
+            --arg compare "$SERVER_URL/$REPO/compare/${PREV:0:7}...${CUR:0:7}" \
+            --arg run "$CUR_RUN_URL" \
+            --arg count "$PR_COUNT" \
+            '{embeds: [{title: $title, url: $run, color: 3066993,
+               description: $desc,
+               fields: [{name: "반영된 작업", value: ($count + "건"), inline: true},
+                        {name: "변경 내역", value: ("[비교 보기](" + $compare + ")"), inline: true}]}],
+              allowed_mentions: {parse: []}}')
+          curl -sS -o /dev/null -w "discord: %{http_code}\n" -H "Content-Type: application/json" \
+            -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL" || echo "Discord notification failed (ignored)"
+
+  release-notify:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Notify Discord of release
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          REL_NAME: ${{ github.event.release.name || github.event.release.tag_name }}
+          REL_URL: ${{ github.event.release.html_url }}
+          REL_BODY: ${{ github.event.release.body }}
+        run: |
+          set -u
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL is not set. Skipping notification."
+            exit 0
+          fi
+          # 릴리스 노트의 "주요 업데이트" 표(| **구분** | 설명 |)를 목록으로 바꾼다. 표가 없으면 앞부분을 쓴다.
+          HIGHLIGHTS=$(printf '%s\n' "$REL_BODY" | tr -d '\r' \
+            | sed -n 's/^| *\*\*\(.*\)\*\* *| *\(.*\) *|$/• **\1** — \2/p' | head -8)
+          if [ -z "$HIGHLIGHTS" ]; then
+            HIGHLIGHTS=$(printf '%s\n' "$REL_BODY" | tr -d '\r' | grep -v '^[[:space:]]*$' | head -8)
+          fi
+          HIGHLIGHTS=$(printf '%s' "$HIGHLIGHTS" | cut -c1-3500)
+          PAYLOAD=$(jq -n --arg title "📦 $REL_NAME 릴리스" --arg url "$REL_URL" --arg desc "$HIGHLIGHTS" \
+            '{embeds: [{title: $title, url: $url, color: 5793266,
+               description: ($desc + "\n\n[전체 릴리스 노트 보기](" + $url + ")")}],
+              allowed_mentions: {parse: []}}')
+          curl -sS -o /dev/null -w "discord: %{http_code}\n" -H "Content-Type: application/json" \
+            -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL" || echo "Discord notification failed (ignored)"
