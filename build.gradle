@@ -29,6 +29,10 @@ ext['tomcat.version'] = '10.1.62'   // CVE-2026-68525, CVE-2026-65905, CVE-2026-
 ext['log4j2.version'] = '2.25.5'    // CVE-2026-49844 (< 2.25.5)
 ext['netty.version'] = '4.1.142.Final'   // Dependabot critical/high (netty-handler, netty-codec-http 등, < 4.1.137)
 ext['jackson-bom.version'] = '2.21.10'   // Dependabot high (jackson-core, jackson-databind, < 2.21.7)
+ext['httpclient5.version'] = '5.6.6'     // Dependabot critical (< 5.6.4). firebase-admin 9.12.0이 가져옴
+ext['httpcore5.version'] = '5.4.4'       // Dependabot high (< 5.4.3). httpclient5 5.6.x 요구 버전
+ext['opentelemetry.version'] = '1.69.1'  // Dependabot medium (opentelemetry-api <= 1.66.0). google-cloud 라이브러리가 가져옴
+ext['commons-lang3.version'] = '3.18.0'  // Dependabot medium (< 3.18.0). springdoc이 가져옴
 
 compileJava.options.encoding = 'UTF-8'
 tasks.withType(JavaCompile){
@@ -87,6 +91,10 @@ dependencies {
 		// firebase-admin, google-api-client가 가져오는 guava의 취약 버전(<= 33.7.1) 방지
 		implementation('com.google.guava:guava:33.8.0-jre') {
 			because 'Dependabot high (guava <= 33.7.1-jre)'
+		}
+		// thymeleaf(이메일 템플릿)가 가져오는 ognl의 취약 버전(<= 3.3.5) 방지
+		implementation('ognl:ognl:3.3.6') {
+			because 'Dependabot medium (ognl <= 3.3.5)'
 		}
 	}
 }
