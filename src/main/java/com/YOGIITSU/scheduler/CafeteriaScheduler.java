@@ -53,18 +53,19 @@ public class CafeteriaScheduler {
 	}
 
 	/**
-	 * 모든 식당의 수집 결과가 0건이면 학교 페이지의 주소나 구조가 바뀌었을 가능성이 크다.
+	 * 모든 식당이 "구조 변경" 또는 "접속 실패"이면 학교 페이지의 주소나 구조가 바뀌었을 가능성이 크다.
 	 * ERROR 로그를 남겨 알림이 가게 하되, 하루에 여러 번 실행되므로 같은 날에는 한 번만 남긴다.
-	 * (일부 식당만 0건인 경우는 방학 등 정상 상황일 수 있어 알리지 않는다)
+	 * 한 곳이라도 메뉴 미게시(빈 식단표)이거나 수집되었다면 페이지는 정상이므로 알리지 않는다. (주말·방학)
 	 */
-	private void alertEmptyCrawlOncePerDay(String tag, LocalDate monday, LocalDate today) {
+	private void alertBrokenPagesOncePerDay(String tag, LocalDate monday, LocalDate today,
+		CafeteriaCrawler.CrawlResult result) {
 		if (today.equals(lastEmptyCrawlAlertDate)) {
-			log.warn("[식단 {}] {} 주차 수집 결과 0건 (오늘 이미 알림)", tag, monday);
+			log.warn("[식단 {}] {} 주차 모든 식단 페이지를 읽지 못함 (오늘 이미 알림): {}", tag, monday, result.statuses());
 			return;
 		}
 		lastEmptyCrawlAlertDate = today;
-		log.error("[식단 {}] {} 주차 수집 결과가 모든 식당에서 0건입니다. 학교 식단 페이지의 주소나 구조가 바뀌었는지 확인이 필요합니다.",
-			tag, monday);
+		log.error("[식단 {}] {} 주차 모든 식단 페이지를 읽지 못했습니다. 학교 식단 페이지의 주소나 구조가 바뀌었는지 확인이 필요합니다. 장소별 상태: {}",
+			tag, monday, result.statuses());
 	}
 
 	private void runSync(String tag) {
@@ -77,9 +78,12 @@ public class CafeteriaScheduler {
 				|| today.getDayOfWeek() == DayOfWeek.SUNDAY) {
 				monday = monday.plusWeeks(1);
 			}
-			var rows = crawler.fetchAll(monday);
-			if (rows.isEmpty()) {
-				alertEmptyCrawlOncePerDay(tag, monday, today);
+			CafeteriaCrawler.CrawlResult result = crawler.crawl(monday);
+			var rows = result.rows();
+			if (result.allPlacesBroken()) {
+				alertBrokenPagesOncePerDay(tag, monday, today, result);
+			} else if (rows.isEmpty()) {
+				log.info("[식단 {}] 게시된 메뉴 없음 (주말·방학 등): {}", tag, result.statuses());
 			}
 			sync.sync(rows);
 			LocalDate savedWeek = rows.isEmpty() ? monday : rows.get(0).versionWeek();
