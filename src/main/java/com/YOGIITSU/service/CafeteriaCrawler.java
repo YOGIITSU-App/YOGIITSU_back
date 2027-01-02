@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -18,6 +19,11 @@ public class CafeteriaCrawler {
 
 	private static final String UA = "Mozilla/5.0 (YogiitsuBot/1.0)";
 	private static final int TIMEOUT = 10_000;
+
+	/** 줄바꿈 태그 자리에 넣어 두는 표시. Jsoup의 text()가 줄바꿈을 공백으로 합치므로 표시로 바꿨다가 되돌린다. */
+	private static final String LINE_BREAK_MARK = "@@BR@@";
+	/** 메뉴 없음을 뜻하는 기호만 있는 칸 (예: "-", "X") */
+	private static final Pattern PLACEHOLDER = Pattern.compile("^[-–—_.·xX×]+$");
 
 	private static final Map<String, String> BUILDING_CANON = Map.of(
 		"아마랜스관", "문화예술융합대학",
@@ -140,11 +146,8 @@ public class CafeteriaCrawler {
 			return List.of();
 		}
 
+		// 요일 헤더를 찾지 못하면 parseHeaderIndices가 [구분][월~금] 구조로 가정한 값을 돌려준다.
 		HeaderIdx idx = parseHeaderIndices(table);
-		if (idx.days().isEmpty()) {
-			log.warn("요일 헤더를 찾지 못함: {}", place);
-			return List.of();
-		}
 
 		List<ParsedRow> result = new ArrayList<>();
 		String lastCorner = null;                // rowspan 코너 유지용
@@ -168,7 +171,8 @@ public class CafeteriaCrawler {
 			// --- 요일 블록 앞쪽(0..base-1)의 모든 칸 텍스트 수집
 			List<String> leftTexts = new ArrayList<>();
 			for (int i = 0; i < base; i++) {
-				leftTexts.add(cleanText(tds.get(i).html()).trim());
+				// 구분·코너 칸은 여러 줄이어도 한 줄로 본다. (예: "Little<br>Kitchen")
+				leftTexts.add(cleanText(tds.get(i).html()).replace('\n', ' ').trim());
 			}
 
 			// 1) mealType: 조식/중식/석식(B/L/D) 탐지 전용
@@ -199,15 +203,15 @@ public class CafeteriaCrawler {
 				}
 
 				String items = cleanText(tds.get(tdIdx).html());
-				if (items.isBlank()) {
+				if (items.isBlank() || isPlaceholder(items)) {
 					continue;
 				}
 
 				LocalDate mealDate = monday.plusDays(i);
 
 				// 요일 칸 안에 배너가 들어온 경우: corner만 저장하고 items_text는 비움
-				if (looksLikeCornerBanner(items)) {
-					String banner = items.trim();
+				if (looksLikeCornerBanner(items.replace('\n', ' '))) {
+					String banner = items.replace('\n', ' ').trim();
 					String hash = DigestUtils.sha1Hex(banner + "|" + mealDate);
 					result.add(new ParsedRow(
 						canonicalBuilding(place.building()),
@@ -296,10 +300,10 @@ public class CafeteriaCrawler {
 	 * HTML → 줄바꿈 정리된 텍스트
 	 */
 	private String cleanText(String html) {
-		String replaced = html.replaceAll("(?i)<br\\s*/?>", "\n")
-			.replaceAll("(?i)</p>\\s*<p>", "\n");
+		String replaced = html.replaceAll("(?i)<br\\s*/?>", LINE_BREAK_MARK)
+			.replaceAll("(?i)</p>\\s*<p[^>]*>", LINE_BREAK_MARK);
 		String plain = Jsoup.parse(replaced).text();
-		return Arrays.stream(plain.split("\\R"))
+		return Arrays.stream(plain.split(LINE_BREAK_MARK))
 			.map(String::trim)
 			.filter(s -> !s.isBlank())
 			.collect(Collectors.joining("\n"));
@@ -335,8 +339,16 @@ public class CafeteriaCrawler {
 		}
 		boolean hasHangul = t.codePoints().anyMatch(this::isHangul);
 		boolean asciiOnly = t.chars().allMatch(ch -> ch == ' ' || (ch >= 33 && ch <= 126));
+		// "-", "X"처럼 메뉴 없음을 뜻하는 기호는 코너 이름이 아니다.
+		if (isPlaceholder(t)) {
+			return false;
+		}
 		// 한글이 없고 ASCII로만 구성, 길이가 짧은 영문/숫자 배너 → 코너 배너로 판단
 		return !hasHangul && asciiOnly && t.length() <= 20;
+	}
+
+	private boolean isPlaceholder(String s) {
+		return s != null && PLACEHOLDER.matcher(s.trim()).matches();
 	}
 
 	/**
