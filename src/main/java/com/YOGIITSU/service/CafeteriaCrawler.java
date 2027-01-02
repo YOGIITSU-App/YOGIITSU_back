@@ -7,9 +7,11 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 import org.springframework.stereotype.Service;
+import java.time.DateTimeException;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -23,6 +25,9 @@ public class CafeteriaCrawler {
 	/** 줄바꿈 태그 자리에 넣어 두는 표시. Jsoup의 text()가 줄바꿈을 공백으로 합치므로 표시로 바꿨다가 되돌린다. */
 	private static final String LINE_BREAK_MARK = "@@BR@@";
 	/** 메뉴 없음을 뜻하는 기호만 있는 칸 (예: "-", "X") */
+	/** 페이지에 표시된 식단 게시 기간 (예: "2026-12-28(월) ~ 2027-01-01(금)") */
+	private static final Pattern POSTED_PERIOD = Pattern.compile(
+		"(\\d{4})[-.](\\d{1,2})[-.](\\d{1,2})\\s*\\([월화수목금토일]\\)\\s*~\\s*\\d{4}[-.]\\d{1,2}[-.]\\d{1,2}");
 	private static final Pattern PLACEHOLDER = Pattern.compile("^[-–—_.·xX×]+$");
 
 	private static final Map<String, String> BUILDING_CANON = Map.of(
@@ -80,7 +85,9 @@ public class CafeteriaCrawler {
 	);
 
 	/**
-	 * 지정한 주(월요일 기준) 전체 장소 크롤링
+	 * 전체 장소 크롤링
+	 * 메뉴 날짜는 각 페이지에 표시된 게시 기간으로 정한다. monday는 수집하려는 주차로, 게시 기간과 다르면 로그만 남긴다.
+	 * (학교가 다음 주 메뉴를 늦게 올리면 주말에도 지난주 메뉴가 게시되어 있다)
 	 */
 	public List<ParsedRow> fetchAll(LocalDate monday) {
 		List<ParsedRow> out = new ArrayList<>();
@@ -145,6 +152,18 @@ public class CafeteriaCrawler {
 			log.warn("표를 못 찾음: {} (tables: {})", place, allTables.size());
 			return List.of();
 		}
+
+		// 메뉴 날짜는 페이지의 게시 기간으로 정한다. 읽지 못하면 잘못된 날짜로 저장하지 않도록 이 장소를 건너뛴다.
+		Optional<LocalDate> postedMonday = findPostedMonday(doc, table);
+		if (postedMonday.isEmpty()) {
+			log.warn("[Crawler] {}-{} 게시 기간을 찾지 못해 이번 수집에서 제외합니다.", place.building(), place.place());
+			return List.of();
+		}
+		if (!postedMonday.get().equals(monday)) {
+			log.info("[Crawler] {}-{} 게시 기간({} 주차)이 수집 대상 주차({})와 달라 게시 기간 기준으로 저장합니다.",
+				place.building(), place.place(), postedMonday.get(), monday);
+		}
+		monday = postedMonday.get();
 
 		// 요일 헤더를 찾지 못하면 parseHeaderIndices가 [구분][월~금] 구조로 가정한 값을 돌려준다.
 		HeaderIdx idx = parseHeaderIndices(table);
@@ -239,6 +258,40 @@ public class CafeteriaCrawler {
 		}
 
 		return result;
+	}
+
+	/**
+	 * 페이지에 표시된 게시 기간의 시작 주 월요일을 찾는다.
+	 * 게시 기간이 여러 개면 표 바로 앞에 있는 것을, 표 앞에 없으면 표 뒤의 첫 번째 것을 쓴다.
+	 */
+	static Optional<LocalDate> findPostedMonday(Document doc, Element table) {
+		LocalDate before = null;
+		LocalDate after = null;
+		boolean passedTable = false;
+		for (Element e : doc.getAllElements()) {
+			if (e == table) {
+				passedTable = true;
+				continue;
+			}
+			Matcher m = POSTED_PERIOD.matcher(e.ownText());
+			if (!m.find()) {
+				continue;
+			}
+			LocalDate start;
+			try {
+				start = LocalDate.of(Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
+					Integer.parseInt(m.group(3)));
+			} catch (DateTimeException ex) {
+				continue;
+			}
+			if (!passedTable) {
+				before = start;
+			} else if (after == null) {
+				after = start;
+			}
+		}
+		LocalDate start = before != null ? before : after;
+		return Optional.ofNullable(start).map(CafeteriaCrawler::mondayOf);
 	}
 
 	/**

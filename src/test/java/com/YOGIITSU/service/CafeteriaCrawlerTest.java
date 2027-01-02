@@ -166,6 +166,50 @@ class CafeteriaCrawlerTest {
 	}
 
 	@Test
+	@DisplayName("주말에_다음_주를_요청해도_페이지에_게시된_주차의_날짜로_저장")
+	void usesPostedWeekInsteadOfRequestedWeek() throws IOException {
+		Connection ace = returning(load("cafeteria/suwon-menuno-762-actual.html"));
+		Connection arts = returning(noTablePage);
+		List<ParsedRow> rows;
+		try (MockedStatic<Jsoup> jsoup = mockStatic(Jsoup.class)) {
+			jsoup.when(() -> Jsoup.parse(anyString())).thenCallRealMethod();
+			jsoup.when(() -> Jsoup.connect(URL_ACE)).thenReturn(ace);
+			jsoup.when(() -> Jsoup.connect(URL_ARTS)).thenReturn(arts);
+			// 토요일(2027-01-02)에는 다음 주(2027-01-04)를 요청하지만, 페이지에는 아직 12-28 주 메뉴가 게시되어 있다.
+			rows = crawler.fetchAll(MONDAY.plusWeeks(1));
+		}
+
+		List<ParsedRow> staff = of(rows, "ACE교육관", "교직원식당");
+		assertThat(staff).hasSize(5).allMatch(r -> r.versionWeek().equals(MONDAY));
+		assertThat(staff.get(4).mealDate()).isEqualTo(LocalDate.of(2027, 1, 1));
+		assertThat(staff.get(4).itemsText()).contains("신정휴무");
+	}
+
+	@Test
+	@DisplayName("게시_기간을_찾지_못한_장소는_저장하지_않음")
+	void skipsPlaceWithoutPostedPeriod() throws IOException {
+		Document page = load("cafeteria/no-posted-period.html");
+
+		List<ParsedRow> rows = crawl(returning(page), returning(artsPage));
+
+		assertThat(of(rows, "ACE교육관", "학생식당")).isEmpty();
+		assertThat(of(rows, "문화예술융합대학", "학생식당")).isNotEmpty();
+	}
+
+	@Test
+	@DisplayName("게시_기간이_여러_개면_각_표_바로_앞의_기간을_사용")
+	void usesPeriodClosestBeforeEachTable() throws IOException {
+		Document page = load("cafeteria/two-posted-periods.html");
+
+		List<ParsedRow> rows = crawl(returning(page), returning(noTablePage));
+
+		assertThat(of(rows, "ACE교육관", "학생식당")).singleElement()
+			.satisfies(r -> assertThat(r.mealDate()).isEqualTo(LocalDate.of(2026, 12, 21)));
+		assertThat(of(rows, "ACE교육관", "교직원식당")).singleElement()
+			.satisfies(r -> assertThat(r.mealDate()).isEqualTo(LocalDate.of(2027, 1, 4)));
+	}
+
+	@Test
 	@DisplayName("rowspan으로_구분_칸이_빠진_행은_직전_식사구분을_이어받음")
 	void rowspanRowInheritsMealType() throws IOException {
 		List<ParsedRow> noodle = of(crawlSamples(), "ACE교육관", "학생식당").stream()

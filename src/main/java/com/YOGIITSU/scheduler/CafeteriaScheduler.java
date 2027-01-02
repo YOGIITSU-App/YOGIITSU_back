@@ -71,7 +71,8 @@ public class CafeteriaScheduler {
 		try {
 			LocalDate today = LocalDate.now(KST);
 			LocalDate monday = CafeteriaCrawler.mondayOf(today);
-			// 토/일은 이미 다음 주 메뉴가 게시되므로 다음 주 기준으로 크롤링
+			// 토/일은 다음 주 메뉴가 게시되어 있을 가능성이 높아 다음 주를 수집 대상으로 둔다.
+			// 실제 메뉴 날짜는 크롤러가 페이지의 게시 기간으로 정한다.
 			if (today.getDayOfWeek() == DayOfWeek.SATURDAY
 				|| today.getDayOfWeek() == DayOfWeek.SUNDAY) {
 				monday = monday.plusWeeks(1);
@@ -81,7 +82,8 @@ public class CafeteriaScheduler {
 				alertEmptyCrawlOncePerDay(tag, monday, today);
 			}
 			sync.sync(rows);
-			log.info("[식단 {}] {} 주차 {}건 처리", tag, monday, rows.size());
+			LocalDate savedWeek = rows.isEmpty() ? monday : rows.get(0).versionWeek();
+			log.info("[식단 {}] {} 주차 {}건 처리", tag, savedWeek, rows.size());
 		} catch (Exception e) {
 			log.error("[식단 {}] 동기화 실패", tag, e);
 		}
