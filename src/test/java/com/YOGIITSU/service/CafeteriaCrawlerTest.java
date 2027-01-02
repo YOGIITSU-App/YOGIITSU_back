@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_SELF;
@@ -75,6 +76,16 @@ class CafeteriaCrawlerTest {
 			jsoup.when(() -> Jsoup.connect(URL_ACE)).thenReturn(ace);
 			jsoup.when(() -> Jsoup.connect(URL_ARTS)).thenReturn(arts);
 			return crawler.fetchAll(MONDAY);
+		}
+	}
+
+	/** 두 URL의 연결을 가짜로 바꾼 상태에서 한 주치를 수집하고 장소별 상태까지 돌려준다. */
+	private CafeteriaCrawler.CrawlResult crawlWithStatus(Connection ace, Connection arts) {
+		try (MockedStatic<Jsoup> jsoup = mockStatic(Jsoup.class)) {
+			jsoup.when(() -> Jsoup.parse(anyString())).thenCallRealMethod();
+			jsoup.when(() -> Jsoup.connect(URL_ACE)).thenReturn(ace);
+			jsoup.when(() -> Jsoup.connect(URL_ARTS)).thenReturn(arts);
+			return crawler.crawl(MONDAY);
 		}
 	}
 
@@ -372,5 +383,70 @@ class CafeteriaCrawlerTest {
 		assertThat(CafeteriaCrawler.mondayOf(LocalDate.of(2026, 12, 28))).isEqualTo(MONDAY); // 월
 		assertThat(CafeteriaCrawler.mondayOf(LocalDate.of(2026, 12, 30))).isEqualTo(MONDAY); // 수
 		assertThat(CafeteriaCrawler.mondayOf(LocalDate.of(2027, 1, 3))).isEqualTo(MONDAY);   // 일
+	}
+
+	@Test
+	@DisplayName("학교가_메뉴를_내린_빈_식단표는_미게시로_분류하고_알림_대상이_아님")
+	void emptyTablesAreNotPosted() throws IOException {
+		// 2027-01-03 실제 페이지: 게시 기간과 식단표가 모두 비어 있다. 문화예술융합대학은 페이지 중단(#366)
+		Document empty = load("cafeteria/suwon-menuno-762-empty.html");
+
+		CafeteriaCrawler.CrawlResult result = crawlWithStatus(returning(empty), returning(noTablePage));
+
+		assertThat(result.rows()).isEmpty();
+		assertThat(result.statuses()).containsExactly(
+			entry("ACE교육관-학생식당", CafeteriaCrawler.PlaceStatus.NOT_POSTED),
+			entry("ACE교육관-교직원식당", CafeteriaCrawler.PlaceStatus.NOT_POSTED),
+			entry("문화예술융합대학-학생식당", CafeteriaCrawler.PlaceStatus.STRUCTURE_CHANGED));
+		assertThat(result.allPlacesBroken()).isFalse();
+	}
+
+	@Test
+	@DisplayName("식단표가_없는_페이지만_있으면_모든_장소가_구조_변경")
+	void missingTablesAreStructureChanged() throws IOException {
+		CafeteriaCrawler.CrawlResult result = crawlWithStatus(returning(noTablePage), returning(noTablePage));
+
+		assertThat(result.statuses().values()).containsOnly(CafeteriaCrawler.PlaceStatus.STRUCTURE_CHANGED);
+		assertThat(result.allPlacesBroken()).isTrue();
+	}
+
+	@Test
+	@DisplayName("메뉴는_있는데_게시_기간을_읽지_못하면_구조_변경")
+	void menuWithoutPostedPeriodIsStructureChanged() throws IOException {
+		Document page = load("cafeteria/no-posted-period.html");
+
+		CafeteriaCrawler.CrawlResult result = crawlWithStatus(returning(page), returning(artsPage));
+
+		assertThat(result.statuses())
+			.containsEntry("ACE교육관-학생식당", CafeteriaCrawler.PlaceStatus.STRUCTURE_CHANGED)
+			.containsEntry("문화예술융합대학-학생식당", CafeteriaCrawler.PlaceStatus.COLLECTED);
+		assertThat(result.allPlacesBroken()).isFalse();
+	}
+
+	@Test
+	@DisplayName("정상_페이지는_수집됨으로_분류")
+	void actualPageIsCollected() throws IOException {
+		Document actual = load("cafeteria/suwon-menuno-762-actual.html");
+
+		CafeteriaCrawler.CrawlResult result = crawlWithStatus(returning(actual), returning(artsPage));
+
+		assertThat(result.statuses())
+			.containsEntry("ACE교육관-학생식당", CafeteriaCrawler.PlaceStatus.NOT_POSTED)
+			.containsEntry("ACE교육관-교직원식당", CafeteriaCrawler.PlaceStatus.COLLECTED)
+			.containsEntry("문화예술융합대학-학생식당", CafeteriaCrawler.PlaceStatus.COLLECTED);
+	}
+
+	@Test
+	@DisplayName("세_번_모두_접속에_실패한_장소는_접속_실패로_분류")
+	void fetchFailureIsReported() throws IOException {
+		Connection failing = mock(Connection.class, RETURNS_SELF);
+		when(failing.get()).thenThrow(new IOException("timeout"));
+
+		CafeteriaCrawler.CrawlResult result = crawlWithStatus(failing, returning(artsPage));
+
+		assertThat(result.statuses())
+			.containsEntry("ACE교육관-학생식당", CafeteriaCrawler.PlaceStatus.FETCH_FAILED)
+			.containsEntry("ACE교육관-교직원식당", CafeteriaCrawler.PlaceStatus.FETCH_FAILED)
+			.containsEntry("문화예술융합대학-학생식당", CafeteriaCrawler.PlaceStatus.COLLECTED);
 	}
 }

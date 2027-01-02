@@ -63,6 +63,44 @@ public class CafeteriaCrawler {
 	}
 
 	/**
+	 * 장소별 수집 상태
+	 */
+	public enum PlaceStatus {
+		/** 게시 기간과 메뉴를 읽음 */
+		COLLECTED,
+		/** 식단표는 있지만 메뉴 칸이 모두 비어 있음 (주말·방학 등 학교가 메뉴를 올리지 않은 상태) */
+		NOT_POSTED,
+		/** 식단표를 찾지 못했거나, 메뉴는 있는데 게시 기간·메뉴를 읽지 못함 (페이지 주소나 구조 변경 의심) */
+		STRUCTURE_CHANGED,
+		/** 재시도 후에도 페이지를 받지 못함 */
+		FETCH_FAILED
+	}
+
+	/**
+	 * 전체 수집 결과: 수집한 행과 장소별 상태 ("건물-식당" → 상태, 장소 정의 순서 유지)
+	 */
+	public record CrawlResult(List<ParsedRow> rows, Map<String, PlaceStatus> statuses) {
+
+		public CrawlResult {
+			rows = List.copyOf(rows);
+			statuses = Collections.unmodifiableMap(new LinkedHashMap<>(statuses));
+		}
+
+		/** 모든 장소가 구조 변경 또는 접속 실패인지 (수집되거나 미게시인 장소가 하나도 없음) */
+		public boolean allPlacesBroken() {
+			return !statuses.isEmpty() && statuses.values().stream()
+				.noneMatch(s -> s == PlaceStatus.COLLECTED || s == PlaceStatus.NOT_POSTED);
+		}
+	}
+
+	private record PlaceResult(List<ParsedRow> rows, PlaceStatus status) {
+
+		static PlaceResult of(PlaceStatus status) {
+			return new PlaceResult(List.of(), status);
+		}
+	}
+
+	/**
 	 * 장소 정의
 	 */
 	private record Place(String building, String place, String url, String selector) {
@@ -90,17 +128,28 @@ public class CafeteriaCrawler {
 	 * (학교가 다음 주 메뉴를 늦게 올리면 주말에도 지난주 메뉴가 게시되어 있다)
 	 */
 	public List<ParsedRow> fetchAll(LocalDate monday) {
+		return crawl(monday).rows();
+	}
+
+	/**
+	 * 전체 장소를 수집하고 장소별 상태를 함께 돌려준다. (알림 판단용)
+	 */
+	public CrawlResult crawl(LocalDate monday) {
 		List<ParsedRow> out = new ArrayList<>();
+		Map<String, PlaceStatus> statuses = new LinkedHashMap<>();
 		int maxRetries = 3;
 		for (Place p : PLACES) {
+			String key = p.building() + "-" + p.place();
+			statuses.put(key, PlaceStatus.FETCH_FAILED); // 재시도까지 실패하면 그대로 남는다
 			int retryCount = 0;
 			while (retryCount < maxRetries) {
 				try {
-					List<ParsedRow> rows = fetchPlace(p, monday);
-					if (rows.isEmpty()) {
-						log.warn("[Crawler] {}-{} 결과 0건", p.building(), p.place());
+					PlaceResult result = fetchPlace(p, monday);
+					if (result.rows().isEmpty()) {
+						log.warn("[Crawler] {} 결과 0건 ({})", key, result.status());
 					}
-					out.addAll(rows);
+					out.addAll(result.rows());
+					statuses.put(key, result.status());
 					break; // 성공 시 탈출
 				} catch (Exception e) {
 					retryCount++;
@@ -124,15 +173,15 @@ public class CafeteriaCrawler {
 		var byPlace = out.stream()
 			.collect(Collectors.groupingBy(r -> r.building() + "-" + r.placeName(),
 				Collectors.counting()));
-		log.info("[Crawler] 주간 파싱 건수: {}", byPlace);
+		log.info("[Crawler] 주간 파싱 건수: {}, 장소별 상태: {}", byPlace, statuses);
 
-		return out;
+		return new CrawlResult(out, statuses);
 	}
 
 	/**
 	 * 장소별 테이블 파싱(코너/배너/rowspan 및 월~금 보정) - FIXED
 	 */
-	private List<ParsedRow> fetchPlace(Place place, LocalDate monday) throws Exception {
+	private PlaceResult fetchPlace(Place place, LocalDate monday) throws Exception {
 		Document doc = Jsoup.connect(place.url())
 			.userAgent(UA)
 			.timeout(TIMEOUT)
@@ -143,21 +192,27 @@ public class CafeteriaCrawler {
 			table = doc.selectFirst(place.selector());
 		} catch (Exception selEx) { // SelectorParseException 등
 			log.error("[Crawler] 셀렉터 파싱 오류: {} / selector='{}'", place, place.selector(), selEx);
-			return List.of(); // 이 장소만 건너뜀
+			return PlaceResult.of(PlaceStatus.STRUCTURE_CHANGED); // 이 장소만 건너뜀
 		}
 
 		if (table == null) {
 			// 디버깅 도움 로그(원하면 유지)
 			Elements allTables = doc.select("table");
 			log.warn("표를 못 찾음: {} (tables: {})", place, allTables.size());
-			return List.of();
+			return PlaceResult.of(PlaceStatus.STRUCTURE_CHANGED);
+		}
+
+		// 식단표는 있지만 메뉴 칸이 모두 비어 있으면 학교가 메뉴를 아직 올리지 않은 상태로 본다. (주말·방학)
+		if (!hasMenuContent(table)) {
+			log.info("[Crawler] {}-{} 식단표가 비어 있음 (메뉴 미게시)", place.building(), place.place());
+			return PlaceResult.of(PlaceStatus.NOT_POSTED);
 		}
 
 		// 메뉴 날짜는 페이지의 게시 기간으로 정한다. 읽지 못하면 잘못된 날짜로 저장하지 않도록 이 장소를 건너뛴다.
 		Optional<LocalDate> postedMonday = findPostedMonday(doc, table);
 		if (postedMonday.isEmpty()) {
-			log.warn("[Crawler] {}-{} 게시 기간을 찾지 못해 이번 수집에서 제외합니다.", place.building(), place.place());
-			return List.of();
+			log.warn("[Crawler] {}-{} 메뉴는 있지만 게시 기간을 찾지 못해 이번 수집에서 제외합니다.", place.building(), place.place());
+			return PlaceResult.of(PlaceStatus.STRUCTURE_CHANGED);
 		}
 		if (!postedMonday.get().equals(monday)) {
 			log.info("[Crawler] {}-{} 게시 기간({} 주차)이 수집 대상 주차({})와 달라 게시 기간 기준으로 저장합니다.",
@@ -257,7 +312,22 @@ public class CafeteriaCrawler {
 			}
 		}
 
-		return result;
+		// 메뉴 칸에 내용이 있는데 한 건도 읽지 못했다면 표 구조가 바뀐 것으로 본다.
+		return new PlaceResult(result, result.isEmpty() ? PlaceStatus.STRUCTURE_CHANGED : PlaceStatus.COLLECTED);
+	}
+
+	/**
+	 * 식단표 본문에 메뉴로 볼 만한 칸이 있는지 확인한다.
+	 * 빈 칸, "-"·"X" 같은 기호, "조식·중식·석식" 같은 식사 구분만 있는 칸은 메뉴로 보지 않는다.
+	 */
+	private boolean hasMenuContent(Element table) {
+		for (Element td : table.select("tbody td")) {
+			String text = cleanText(td.html()).replace('\n', ' ').trim();
+			if (!text.isEmpty() && !isPlaceholder(text) && !looksLikeMealType(text)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
