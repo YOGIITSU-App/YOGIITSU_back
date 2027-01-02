@@ -1,5 +1,6 @@
 package com.YOGIITSU.service;
 
+import com.YOGIITSU.support.LogCapture;
 import com.YOGIITSU.dto.ResponseDto.TokenResponseDto;
 import com.YOGIITSU.entity.Member;
 import com.YOGIITSU.exception.validation.InvalidArgumentException;
@@ -194,5 +195,39 @@ class KakaoAuthServiceTest {
 			.password("oauth")
 			.role("ROLE_USER")
 			.build();
+	}
+
+	private void givenKakaoResponseError(int status) {
+		when(webClient.post()).thenReturn(uriSpec);
+		when(uriSpec.uri(anyString())).thenReturn(uriSpec);
+		when(uriSpec.header(anyString(), anyString())).thenReturn(uriSpec);
+		when(uriSpec.contentType(any())).thenReturn(uriSpec);
+		when(uriSpec.retrieve()).thenReturn(responseSpec);
+		when(responseSpec.bodyToMono(any(ParameterizedTypeReference.class)))
+			.thenThrow(new WebClientResponseException(status, "error", null,
+				"{}".getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8));
+	}
+
+	@DisplayName("카카오 로그인 실패 - 만료된 토큰(401)은 WARN만 남김")
+	@Test
+	void kakaoClientError_logsWarnOnly() {
+		givenKakaoResponseError(401);
+
+		try (LogCapture logs = LogCapture.of(KakaoAuthService.class)) {
+			assertThrows(InvalidArgumentException.class, () -> kakaoAuthService.loginWithKakao("expired"));
+			assertTrue(logs.hasWarn());
+			assertFalse(logs.hasError());
+		}
+	}
+
+	@DisplayName("카카오 로그인 실패 - 카카오 서버 오류(5xx)는 ERROR로 남김")
+	@Test
+	void kakaoServerError_logsError() {
+		givenKakaoResponseError(503);
+
+		try (LogCapture logs = LogCapture.of(KakaoAuthService.class)) {
+			assertThrows(InvalidArgumentException.class, () -> kakaoAuthService.loginWithKakao("token"));
+			assertTrue(logs.hasError());
+		}
 	}
 }

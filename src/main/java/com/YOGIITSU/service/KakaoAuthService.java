@@ -86,7 +86,12 @@ public class KakaoAuthService {
 			return jwtTokenProvider.generateToken(authentication);
 
 		} catch (WebClientResponseException e) {
-			logger.error("카카오 API 에러 발생! 상태 코드: {}", e.getStatusCode(), e);
+			if (e.getStatusCode().is4xxClientError()) {
+				// 만료되거나 잘못된 카카오 액세스 토큰: 사용자 입력 문제이므로 WARN
+				logger.warn("카카오 API 요청 거절: 상태 코드 {}", e.getStatusCode());
+			} else {
+				logger.error("카카오 API 에러 발생! 상태 코드: {}", e.getStatusCode(), e);
+			}
 			if (logger.isDebugEnabled()) {
 				logger.debug("카카오 API 응답 본문: {}", e.getResponseBodyAsString());
 			}

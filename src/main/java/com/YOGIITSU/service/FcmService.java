@@ -75,7 +75,8 @@ public class FcmService {
 		try {
 			sendNoticeNotification(title, body, noticeId);
 		} catch (Throwable t) {
-			log.warn("FCM 알림 전송 실패 (공지는 저장됨) noticeId={}", noticeId, t);
+			// 공지는 저장되었지만 푸시가 나가지 않은 장애이므로 ERROR로 남겨 오류 알림이 가게 한다.
+			log.error("FCM 알림 전송 실패 (공지는 저장됨) noticeId={}", noticeId, t);
 		}
 	}
 
@@ -147,7 +148,8 @@ public class FcmService {
 			// 전부 실패한 경우에만 호출자에게 실패를 알린다.
 			throw new FcmSendException(lastFailure.getMessage());
 		}
-		log.warn("FCM 알림 일부 배치 전송 실패 - 실패 {}/{} 배치, noticeId={}", failedBatches, totalBatches, noticeId);
+		// 일부 사용자가 알림을 받지 못한 상태이므로 ERROR로 남긴다. (배치별 원인은 위의 WARN 로그)
+		log.error("FCM 알림 일부 배치 전송 실패 - 실패 {}/{} 배치, noticeId={}", failedBatches, totalBatches, noticeId);
 	}
 
 	// FCM 토큰은 기기 식별 자격 증명이므로 로그에는 앞 8자리만 남긴다.

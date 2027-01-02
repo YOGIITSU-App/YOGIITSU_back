@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 @Service
@@ -67,6 +68,10 @@ public class AppleAuthService {
                     Map.class
                 );
                 log.info("[AppleAuthService] Apple 서버 응답 수신: {}", response.getStatusCode());
+            } catch (HttpClientErrorException e) {
+                // 인가 코드 만료·재사용 등 앱이 보낸 값의 문제 (4xx): 사용자 입력 문제이므로 WARN
+                log.warn("[AppleAuthService] Apple 토큰 교환 거절: status={}", e.getStatusCode().value());
+                throw new AppleExchangeException(e.getStatusCode().value(), "Apple 토큰 교환 거절");
             } catch (Exception e) {
                 log.error("[AppleAuthService] Apple 서버 요청 실패", e);
                 throw new AppleExchangeException(-1, "Apple 서버 요청 자체 실패");
