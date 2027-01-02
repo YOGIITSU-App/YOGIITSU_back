@@ -36,7 +36,7 @@ jobs:
       # (서버의 배포 스크립트를 수정하지 않고 전달하기 위함. 파일은 저장소에 커밋되지 않는다.)
       - name: Embed alert webhook into build
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_ERROR_WEBHOOK_URL || secrets.DISCORD_WEBHOOK_URL }}   # 오류 알림은 #error 채널 (시크릿이 없으면 일반 채널)
         run: |
           if [ -n "$DISCORD_WEBHOOK_URL" ]; then
             echo "alert.discord.webhook-url=$DISCORD_WEBHOOK_URL" > src/main/resources/alert.properties
@@ -141,7 +141,7 @@ jobs:
       - name: Notify Discord on failure
         if: failure()
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_ERROR_WEBHOOK_URL || secrets.DISCORD_WEBHOOK_URL }}   # 오류 알림은 #error 채널 (시크릿이 없으면 일반 채널)
           BRANCH: ${{ github.ref_name }}
           COMMIT_SHA: ${{ github.sha }}
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}

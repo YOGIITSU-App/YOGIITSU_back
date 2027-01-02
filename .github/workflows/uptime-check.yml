@@ -49,7 +49,7 @@ jobs:
       - name: Notify Discord on failure
         if: failure()
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_ERROR_WEBHOOK_URL || secrets.DISCORD_WEBHOOK_URL }}   # 오류 알림은 #error 채널 (시크릿이 없으면 일반 채널)
           TARGET_NAME: ${{ matrix.name }}
           TARGET_URL: ${{ matrix.url }}
           STATUS: ${{ steps.check.outputs.status }}

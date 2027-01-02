@@ -44,7 +44,7 @@ jobs:
 
       - name: Check resources and notify Discord
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_ERROR_WEBHOOK_URL || secrets.DISCORD_WEBHOOK_URL }}   # 오류 알림은 #error 채널 (시크릿이 없으면 일반 채널)
           EC2_IP: ${{ secrets.NEW_EC2_IP }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
