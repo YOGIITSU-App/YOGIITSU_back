@@ -1,5 +1,10 @@
 package com.YOGIITSU.scheduler;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 import com.YOGIITSU.service.CafeteriaCrawler;
 import com.YOGIITSU.service.CafeteriaCrawler.ParsedRow;
 import com.YOGIITSU.service.CafeteriaSyncService;
@@ -71,6 +76,49 @@ class CafeteriaSchedulerTest {
 		verify(crawler).fetchAll(monday.capture());
 		assertThat(monday.getValue()).isEqualTo(expected);
 		assertThat(monday.getValue().getDayOfWeek()).isEqualTo(DayOfWeek.MONDAY);
+	}
+
+	@Test
+	@DisplayName("모든_식당의_수집_결과가_0건이면_ERROR_로그를_하루에_한_번만_남김")
+	void emptyCrawl_logsErrorOncePerDay() {
+		Logger logger = (Logger) LoggerFactory.getLogger(CafeteriaScheduler.class);
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			when(crawler.fetchAll(any())).thenReturn(List.of());
+
+			scheduler.syncWeekly();
+			scheduler.syncDailyRetry();
+			scheduler.syncMondayHourly();
+
+			assertThat(appender.list).filteredOn(e -> e.getLevel() == Level.ERROR)
+				.hasSize(1)
+				.first()
+				.extracting(ILoggingEvent::getFormattedMessage).asString()
+				.contains("0건", "확인이 필요합니다");
+			assertThat(appender.list).filteredOn(e -> e.getLevel() == Level.WARN).hasSize(2);
+		} finally {
+			logger.detachAppender(appender);
+		}
+	}
+
+	@Test
+	@DisplayName("수집_결과가_있으면_0건_알림을_남기지_않음")
+	void nonEmptyCrawl_doesNotLogError() {
+		Logger logger = (Logger) LoggerFactory.getLogger(CafeteriaScheduler.class);
+		ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			when(crawler.fetchAll(any())).thenReturn(List.of(row(LocalDate.of(2026, 12, 28))));
+
+			scheduler.syncWeekly();
+
+			assertThat(appender.list).noneMatch(e -> e.getLevel() == Level.ERROR);
+		} finally {
+			logger.detachAppender(appender);
+		}
 	}
 
 	@Test
